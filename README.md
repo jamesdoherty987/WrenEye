@@ -1,7 +1,8 @@
 # Wreneye
 
 Final year project — stereo goal-line system for a football (sliotar later).
-Arducam UC-844 USB cameras + YOLOv8, OpenCV (Mac / Windows / Raspberry Pi).
+Arducam UC-844 USB cameras + YOLOv8, OpenCV. Runs on one laptop (Mac / Windows)
+with both cameras plugged in by USB.
 
 ## Setup
 
@@ -14,6 +15,14 @@ python3.11 -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 ```
+
+**Windows laptop with an NVIDIA card:** also run this, inside the same environment. The normal install leaves the card unused.
+
+```bash
+python -m pip install --force-reinstall torch torchvision --index-url https://download.pytorch.org/whl/cu124
+```
+
+The app picks the fastest option it finds (NVIDIA, then Apple GPU, then processor) and prints `Running on …` when it starts. Check that line names your card.
 
 Copy `models/football_yolov8n.pt` onto the machine if you already trained.
 
@@ -36,13 +45,28 @@ npm run dev
 Production: `cd web && npm run build`, then `python -m wreneye.web` also serves `web/dist`.
 
 **Day-to-day testing:** Live → **Demo** → pick clip → **Play demo** → **Keep replay** or Discard → Next demo.  
-**Match day:** Live → **From Pi** or **Local cams** → Align → Arm → Keep interesting replays → Label tab for ground truth.
+
+### Using the cameras
+
+1. Plug both cameras into the laptop, each into its **own USB port**. Two on one hub can stall, as they share its speed.
+2. `python -m wreneye.web`, then open http://127.0.0.1:8787. The first time on a Mac, click **Allow** when it asks to use the camera.
+3. **Setup** walks through it: turn on the cameras, check left and right (**Swap** if they're the wrong way round), rotate, measure, mark the posts.
+4. **Live → My cameras → Start watching.** Movement starts a recording; when it's over the clip is checked and a replay opens if there was a shot (checking took about 7–11 s on an M2 Mac at 50 fps).
+5. Close the replay and it carries on. It keeps watching while a clip is checked or replayed, and holds up to two more.
+
+**Frame rate:** the number at the top right is what the cameras are really delivering. The web app asks for up to 60 (`record_fps` in `wreneye.toml`, 10–120). If it stays well below that, give each camera its own USB port and add light: in the dark a camera slows down to expose for longer. Plug the laptop into its charger, as many slow down on battery.
+
+Mark the posts again whenever a camera moves, is swapped or is rotated. Left and right are as seen standing behind the goal, facing the pitch.
+The laptop's own camera and phones are skipped when picking; on a Mac each camera is remembered by the USB port it's in.
+
+**Replay drawing:** every Call replay (Qt and web) shows a to-scale plan, elevation and end view beside the video. The **Drawing** button (key **V**) hides it. Faint red shows the cameras: position, line of sight (dotted) and field of view (shaded).
+Ball radius 11 cm; post radius 1.5 cm, or 7.5 cm with `--gaa-goal` (also accepted by `python -m wreneye.web`).
 
 The Qt shell (`python wreneye.py`) remains available as a fallback.
 
-## Main app — three ways to run (Qt / CLI)
+## Qt app / CLI
 
-### 1) Local live (cams on this machine)
+### 1) Live cameras
 
 ```bash
 python wreneye.py              # start screen → auto-finds two cameras
@@ -52,131 +76,53 @@ python wreneye.py --left 2 --right 1
 python wreneye.py --fast
 ```
 
-Motion → YOLO → decide all happen on this PC.
+**IR / light (NOIR cams):** if a fast ball looks like a black smear, add a cheap IR flood (or more light) aimed at the goal mouth. Daylight usually needs none.
 
 ### 2) Offline video pair (no cameras)
 
 ```bash
-python tools/run_demo.py --list     # demo_goal, demo_goal_2, demo_no_cross
+python tools/run_demo.py --list     # demo_goal, demo_goal_2, demo_post
 python tools/run_demo.py            # first sample (GOAL)
 python tools/run_demo.py goal_2     # second GOAL
-python tools/run_demo.py no_goal    # NO GOAL (alias: no_cross)
+python tools/run_demo.py post       # OFF THE POST
+python tools/run_demo.py goal --gaa-goal   # treat the rig as a 6.5 m GAA goal
 # or any pair:
 python wreneye.py --video-left exports/stereo/pairs/pair_…_left.mp4 --video-right exports/stereo/pairs/pair_…_right.mp4
 ```
 
 From the Start screen: **Demo clip** (picker). **Home** / Esc returns to Start (Q still quits). See `samples/README.md`.
 
-### 3) Pi → laptop (Ethernet) — **usual day-to-day run**
-
-**TCP-first:** LIVE preview + D arm/disarm + motion-clip upload all go over Ethernet.
-The Windows share is an optional fallback (and handy for syncing code).
-
-| Path | Port / place |
-|------|----------------|
-| LIVE dual JPEG + arm | TCP `:8765` (HKPV / HKCT) |
-| Clip upload Pi → laptop | TCP `:8767` (HKCL) |
-| Share fallback | `C:\WreneyeShare\pi_events` ↔ `/mnt/share/pi_events` |
-
-Set Pi IP in `wreneye.toml`: `preview_host = "192.168.137.147"`.  
-**Cams:** usually **`--left 0 --right 2`** (odd nodes are often metadata).  
-**Capture:** `1280×800` full FOV (`[lens] capture_width/height` in toml). VGA `640×480` is a center crop — only use it if USB stalls. Re-Align after changing size.
-
-**IR / light (NOIR cams):** If a fast ball looks like a black smear in the clip, add a cheap IR flood (or more room light) aimed at the goal mouth. Edge also biases a short shutter at open (LIVE rate unchanged). Daylight outdoors usually needs none.
-
-**Decide reliability:** From-Pi YOLO uses imgsz 800 / conf 0.08, cross-frame stereo (±2), and stronger dark CLAHE — analyze/replay can take longer; LIVE preview is unchanged.
-
-#### Every session — Pi (SSH)
-
-```bash
-cd ~/Wreneye
-# One command: optional share mount + edge (TCP works even if mount fails)
-bash scripts/pi_session.sh --left 0 --right 2 --preview-fps 15
-```
-
-Or step-by-step:
-
-```bash
-cd ~/Wreneye
-source .venv/bin/activate
-
-# Optional — share for code sync / clip fallback (after every reboot)
-sudo mkdir -p /mnt/share
-sudo mount -t cifs //192.168.137.1/WreneyeShare /mnt/share \
-  -o credentials=/etc/wreneye-smb.cred,uid=$(id -u),gid=$(id -g),file_mode=0666,dir_mode=0777,vers=3.0,sec=ntlmssp
-bash /mnt/share/wreneye_sync/apply_on_pi.sh   # optional code sync
-
-python -m wreneye.edge --out /mnt/share/pi_events --left 0 --right 2 --preview-fps 15
-```
-
-If the cred file is missing (one-time):
-
-```bash
-printf '%s\n' 'username=wreneye' 'password=SharePass123!' 'domain=JAMES_LAPTOP' \
-  | sudo tee /etc/wreneye-smb.cred
-sudo chmod 600 /etc/wreneye-smb.cred
-```
-
-If a cam won’t open: `sudo fuser -k /dev/video0 /dev/video2` then retry.  
-Confirm devices: `v4l2-ctl --list-devices` (each Arducam has two nodes; use the even ones, e.g. 0 and 2).
-
-#### Every session — Windows (PowerShell)
-
-```powershell
-cd C:\Users\jkdoh\VSCodeProjects\Wreneye
-.\.venv\Scripts\Activate.ps1
-python wreneye.py --from-pi
-```
-
-Laptop dials the Pi LIVE port and listens for clip uploads on `:8767` into `pi_events_dir`.
-
-**Keep laptop + Pi on the same git checkout** (or sync with `scripts/sync_to_pi.ps1`). Call/Align/decide run on the laptop — pull the latest Wreneye code there. The Pi only needs a re-sync when `wreneye/edge_capture.py` (or shared config) changes; UI-only laptop changes do not require a Pi reboot.
-
-**Per-camera rotate / flip:** In the live UI use **L ⟳** / **R ⟳** (cycles 90° / flip / 270°…). Saves `exports/stereo/cam_orient.json` and `C:\WreneyeShare\cam_orient.json` so the Pi LIVE stream follows within ~1s. Re-Align after you change orientation.
-
-#### In the app
-
-1. **Start** → live dual preview from the Pi  
-2. **Align** once if needed (saves `exports/stereo/plane.json`)  
-3. Press **D** on the laptop to arm detect on the Pi (sticky over TCP; re-synced if LIVE reconnects)  
-4. Motion → clip → GOAL / WIDE / NO GOAL → replay  
-5. During replay: **K** / **Save recording** keeps a copy under `exports/stereo/saved/`  
-
-Stop Pi with **Ctrl+C**.
-
 ### Config (`wreneye.toml`)
 
 Edit **`wreneye.toml`** for rig geometry (`gaa_goal`, baseline, behind), FOV, YOLO, motion, etc. Alignment snaps save to `exports/stereo/plane.json`. CLI overrides toml.
 
-Camera pick order (local live): CLI → last saved pair → first two devices that open.
+Camera pick order: CLI → last saved pair → first two USB cameras.
+
+**Capture:** `1280×800` full FOV (`[lens] capture_width/height`). VGA `640×480` is a center crop — only use it if USB stalls. Mark the posts again after changing size.
 
 ### Stereo geometry (do not “fix” in software)
 
 World frame used by triangulation:
 
 - **Posts / green mouth** at **Z = 0**
-- **Cameras** at **Z = −behind** (a few cm behind the wood), looking into the field (**+Z**)
+- **Cameras** at **Z = −behind** (a few cm behind the wood); if the post marks show they're in front of the goal, **+behind**
 - Ball path for a shot: **+Z (field) → 0 (plane) → −Z (through)**
 
-Mount cams **behind the goal**, not on the field side. Wrong-side mounts make Call Z look “behind” the green plane; do **not** add ad-hoc Z offsets (`+radius`, `z_plane=−behind`, etc.) to paper over that.
+Mount cams **behind the goal**. In front also works: the side is read from the post marks. Do **not** add ad-hoc Z offsets (`+radius`, `z_plane=−behind`, etc.).
 
 Align draws the green overlay with a convenience `behind=0` model so the posts don’t slide when you change lens offset — triangulation still uses the real camera poses.
 
 ### Flow
 
 1. **Align** — guided 4-click far-post calibrate (auto-saves `exports/stereo/plane.json`)
-2. **Play (event pipeline)** — Pi-efficient:
+2. **Play (event pipeline):**
    - **WATCH** — motion only + pre-roll buffer (no YOLO)
    - **CHECK** — YOLO only after motion
    - **REC** — record clip until ball leaves both cams
    - **Decide** — background thread → **GOAL / WIDE / NO GOAL** (plane crossing)
    - **RESULT / REPLAY** — GOAL/WIDE auto-replays; **Space** / Close ends replay
 
-### Local-live Pi-friendly flags (optional)
-
-```bash
-python wreneye.py --left 0 --right 2 --imgsz 256 --buffer-scale 0.5
-```
+### Optional flags
 
 | Flag | Role |
 |------|------|
@@ -185,8 +131,7 @@ python wreneye.py --left 0 --right 2 --imgsz 256 --buffer-scale 0.5
 | `--pre-roll` | Seconds kept before ball confirm |
 | `--lost-s` | Both cams miss ball → end REC |
 
-Local-live Call results auto-save under `exports/stereo/events/`.  
-From-Pi clips land in `pi_events` (TCP inbox / share); keep a replay with **K** → `exports/stereo/saved/`.
+Calls auto-save under `exports/stereo/events/`. Keep a replay with **K** → `exports/stereo/saved/`.
 
 ## Layout
 

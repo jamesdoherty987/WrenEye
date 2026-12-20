@@ -38,21 +38,12 @@ def err(
     return AppError(code=code, title=title, detail=detail or title, hint=hint, status=status)
 
 
-def cam_open_failed(side: str, why: str = "") -> AppError:
+def cam_open_failed(why: str = "") -> AppError:
     return err(
         "CAM_OPEN_FAILED",
-        f"Could not open {side} camera",
-        why or "No frame from the device.",
-        hint="Check USB / device index in Settings, or switch to Demo.",
-    )
-
-
-def pi_offline(host: str = "") -> AppError:
-    return err(
-        "PI_OFFLINE",
-        "Pi preview offline",
-        f"No LIVE stream from {host or 'preview host'}.",
-        hint="Check preview_host in Settings and that edge is running on the Pi.",
+        "Could not open the cameras",
+        why or "No picture from the cameras.",
+        hint="Plug both USB cameras into this computer, close other camera apps, then try again.",
     )
 
 

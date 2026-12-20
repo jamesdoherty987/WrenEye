@@ -1,10 +1,9 @@
 """
 Per-camera rotate / flip (left and right independently).
 
-Saved to exports/stereo/cam_orient.json and, when present, the Windows share
-so the Pi edge can match LIVE orientation.
+Saved to exports/stereo/cam_orient.json.
 
-Cycle with UI buttons or keys [ / ] (left) and ; / ' (right) — see from_pi.
+Cycle with UI buttons or keys [ / ] (left) and ; / ' (right).
 """
 
 from __future__ import annotations
@@ -21,8 +20,6 @@ from wreneye.stereo_plane_calib import normalize_orient, orient_frame
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_PATH = PROJECT_ROOT / "exports" / "stereo" / "cam_orient.json"
-SHARE_PATH = Path(r"C:\WreneyeShare\cam_orient.json")
-PI_SHARE_PATH = Path("/mnt/share/cam_orient.json")
 
 # Useful mounts for sideways goal cams (rotate then optional upside-down)
 _CYCLE: list[tuple[int, bool]] = [
@@ -109,19 +106,9 @@ def _default_orient() -> CamOrient:
     return CamOrient(left=SideOrient(**side.to_dict()), right=SideOrient(**side.to_dict()))
 
 
-def default_paths() -> list[Path]:
-    return [
-        DEFAULT_PATH,
-        SHARE_PATH,
-        PI_SHARE_PATH,
-        Path(r"C:\WreneyeShare\exports\stereo\cam_orient.json"),
-        Path("/mnt/share/exports/stereo/cam_orient.json"),
-    ]
-
-
 def orient_from_clip_meta(meta_path: Path | str | None) -> CamOrient | None:
     """
-    Build CamOrient from an edge/event meta.json (rotate_left_deg / flip_*).
+    Build CamOrient from a clip's meta.json (rotate_left_deg / flip_*).
 
     Offline --video-* clips are raw UVC frames; meta records the orient used
     at capture. Returns None when meta is missing or has no rotate fields.
@@ -165,7 +152,7 @@ def load_cam_orient(
     global _STORE, _LAST_LOAD_CHECK
     now = time.time()
     if _STORE is not None and not reload and path is None:
-        # Cheap mtime poll so Pi picks up laptop UI changes
+        # Cheap mtime poll so every window picks up a change
         if now - _LAST_LOAD_CHECK < 0.8:
             return _STORE
         _LAST_LOAD_CHECK = now
@@ -185,7 +172,7 @@ def load_cam_orient(
     candidates: list[Path] = []
     if path is not None:
         candidates.append(Path(path))
-    candidates.extend(default_paths())
+    candidates.append(DEFAULT_PATH)
 
     for p in candidates:
         if not p.is_file():
@@ -209,7 +196,7 @@ def load_cam_orient(
 
 
 def save_cam_orient(orient: CamOrient, path: Path | str | None = None) -> Path:
-    """Write cam_orient.json (project + share copy when available)."""
+    """Write cam_orient.json."""
     global _STORE, _LAST_LOAD_CHECK
     out = Path(path) if path is not None else DEFAULT_PATH
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -221,18 +208,6 @@ def save_cam_orient(orient: CamOrient, path: Path | str | None = None) -> Path:
         orient.mtime = out.stat().st_mtime
     except OSError:
         orient.mtime = time.time()
-
-    for extra in (SHARE_PATH, PI_SHARE_PATH):
-        try:
-            if extra == out:
-                continue
-            if extra.parent.is_dir() or extra == SHARE_PATH:
-                if extra == SHARE_PATH:
-                    extra.parent.mkdir(parents=True, exist_ok=True)
-                if extra.parent.is_dir():
-                    extra.write_text(text, encoding="utf-8")
-        except OSError:
-            pass
 
     _STORE = orient
     _LAST_LOAD_CHECK = time.time()

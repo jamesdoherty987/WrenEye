@@ -1,7 +1,7 @@
 """
-Shared app helpers used by local live and laptop --from-pi.
+Shared app helpers for the Qt and web UIs.
 
-Keeps Align click/snap logic in one place so both modes behave the same.
+Keeps Align click/snap logic in one place so both behave the same.
 """
 
 from __future__ import annotations
@@ -336,7 +336,7 @@ def event_has_ball(result) -> bool:
 
 def event_ball_evidence(result) -> str:
     """Short reason the clip counts as a ball event (or empty if none)."""
-    # Prefer real detector hits — motion-only Pi clips must not open Call
+    # Prefer real detector hits — motion-only clips must not open Call
     if event_has_ball(result):
         n = 0
         for fd in getattr(result, "dets", None) or []:
@@ -685,6 +685,7 @@ def bake_replay_overlays(
     result.frames_*_clean.
     """
     from wreneye import ui
+    from wreneye.event_pipeline import TUNED_FPS
 
     src_l = list(getattr(result, "frames_l_clean", None) or getattr(result, "frames_l", None) or [])
     src_r = list(getattr(result, "frames_r_clean", None) or getattr(result, "frames_r", None) or [])
@@ -700,6 +701,8 @@ def bake_replay_overlays(
     cross_fi = getattr(result, "crossing_frame_i", None)
     frame_xyz = list(getattr(result, "frame_xyz", None) or [])
     planes_baked = bool(getattr(result, "planes_baked", False))
+    # Green mark stays up for the same time whatever the frame rate
+    mark_for = max(2, round(2 * float(getattr(result, "clip_fps", 0.0) or 0.0) / TUNED_FPS))
 
     out_l: list[np.ndarray] = []
     out_r: list[np.ndarray] = []
@@ -727,7 +730,7 @@ def bake_replay_overlays(
             det_r = getattr(fd, "det_r", None)
         # Green mark + XYZ whenever both cams have a yellow box
         both = det_l is not None and det_r is not None
-        near_cross = cross_fi is not None and abs(int(i) - int(cross_fi)) <= 2
+        near_cross = cross_fi is not None and abs(int(i) - int(cross_fi)) <= mark_for
         show_l = cross_l if (both and near_cross) else None
         show_r = cross_r if (both and near_cross) else None
         ui.paint_triangulation_trail(

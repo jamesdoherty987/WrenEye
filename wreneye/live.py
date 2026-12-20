@@ -1,7 +1,7 @@
 """
 Wreneye live — Align → event Play → Result / Replay.
 
-Play pipeline (Pi-efficient):
+Play pipeline:
   WATCH   motion only + pre-roll
   CHECK   YOLO only when motion wakes
   REC     buffer clip until ball lost
@@ -13,8 +13,6 @@ Usage
   python wreneye.py                         # local live cams
   python wreneye.py --gaa-goal              # 6.5 m GAA posts, behind 5 cm
   python wreneye.py --video-left L.mp4 --video-right R.mp4
-  python wreneye.py --from-pi               # laptop: clips from Pi
-  python -m wreneye.edge                    # Pi: record into same folder
   python wreneye.py --list
 """
 
@@ -37,8 +35,8 @@ from wreneye.compute import (
     warn_cpu_torch_with_nvidia,
 )
 
-# Laptop: use CUDA + enough CPU threads for resize/CLAHE. Pi edge sets its own.
-_COMPUTE = configure_runtime(edge=False)
+# Use CUDA + enough CPU threads for resize/CLAHE.
+_COMPUTE = configure_runtime()
 warn_cpu_torch_with_nvidia()
 
 from wreneye import event_pipeline as ev
@@ -65,9 +63,11 @@ from wreneye.app_common import (
     stamp_replay_planes,
 )
 from wreneye import demo_clip
+from wreneye.ortho_view import build_scene
 from wreneye.qt_shell import WreneyeShell
 from wreneye.settings import (
     apply_settings,
+    force_gaa_goal,
     get_settings,
     goal_label,
     resolve_goal_rig,
@@ -81,6 +81,7 @@ from wreneye.cam_orient import (
     orient_side,
 )
 from wreneye.lens_calib import load_lens_calib, undistort_pair
+from wreneye.cam_angles import stereo_projs
 from wreneye.stereo_calibrate import make_proj_for_side
 
 KALMAN_SEARCH_RADIUS = 160.0
@@ -222,7 +223,7 @@ def print_startup_guide(
     thin = "─" * 64
     print(
         f"\n{bar}\n"
-        f"  WRENEYE  —  event goal line (Pi-efficient)\n"
+        f"  WRENEYE  —  event goal line\n"
         f"{bar}\n"
         f"  Sources   L={left}   R={right}\n"
         f"  Goal      {goal_txt or '—'}\n"
@@ -327,7 +328,7 @@ def run_motion(
     view_r: np.ndarray,
     scale: float = 0.5,
 ):
-    """Cheap path — motion on half-res by default (big Pi win)."""
+    """Cheap path — motion on half-res by default."""
     scale = float(np.clip(scale, 0.25, 1.0))
     if scale >= 0.999:
         return motion_l.process(view_l), motion_r.process(view_r)
@@ -514,22 +515,14 @@ def main() -> int:
         "--config", type=str, default=None,
         help="Path to wreneye.toml (default: ./wreneye.toml)",
     )
-    parser.add_argument(
-        "--from-pi",
-        nargs="?",
-        const="DEFAULT",
-        default=None,
-        metavar="FOLDER",
-        help="Laptop mode: LIVE+arm TCP :8765, clip inbox :8767, optional share "
-             "fallback (wreneye.toml [share].pi_events_dir / WreneyeShare). "
-             "On the Pi: bash scripts/pi_session.sh",
-    )
     parser.add_argument("--list", action="store_true")
     args = parser.parse_args()
 
     if args.config:
         settings = get_settings(Path(args.config), reload=True)
 
+    if args.gaa_goal:
+        force_gaa_goal()  # keep it across config reloads and demo switches
     baseline, behind, gaa_mode = resolve_goal_rig(
         settings,
         gaa_goal=True if args.gaa_goal else None,
@@ -555,12 +548,7 @@ def main() -> int:
             print(f"  Saved pair: L={saved[0]} R={saved[1]}")
         return 0
 
-    from_pi_arg = args.from_pi
-    want_from_pi = from_pi_arg is not None
     want_video = bool(args.video_left or args.video_right)
-    if want_from_pi and want_video:
-        print("ERROR: use either --from-pi or --video-left/right, not both.", file=sys.stderr)
-        return 1
     if want_video and not (args.video_left and args.video_right):
         print("ERROR: pass both --video-left and --video-right.", file=sys.stderr)
         return 1
@@ -580,13 +568,6 @@ def main() -> int:
         160,
         int(args.live_imgsz if args.live_imgsz is not None else settings.live_imgsz),
     )
-    # Laptop --from-pi decide needs a sharper YOLO pass than the Pi live default
-    from_pi_conf = float(args.conf)
-    if want_from_pi:
-        # Thorough laptop decide (LIVE TCP path does not run YOLO)
-        yolo_imgsz = max(yolo_imgsz, 800)
-        if from_pi_conf > 0.08:
-            from_pi_conf = 0.08
     enable_crop = bool(args.crop)
     ae_enabled = not bool(args.no_ae)
     # Recording/decide quality: never downscale clip frames for speed
@@ -595,53 +576,6 @@ def main() -> int:
     lost_s = max(0.3, float(args.lost_s))
     confirm_s = max(0.4, float(args.confirm_s))
     model_path = args.model or plane.default_ball_model()
-
-    # ── From Pi (LIVE TCP + clip inbox; share optional) ─────────────────────
-    if want_from_pi:
-        from wreneye import event_package as pkg
-        from wreneye.from_pi_app import run_from_pi
-
-        if args.left is not None or args.right is not None:
-            print("  Note: --from-pi ignores --left/--right (cams are on the Pi).", file=sys.stderr)
-        configured = getattr(settings, "pi_events_dir", "") or None
-        events_dir = pkg.resolve_pi_events_dir(
-            None if from_pi_arg in (None, "", "DEFAULT") else from_pi_arg,
-            configured=configured,
-        )
-        from wreneye import preview_stream as pstream
-        ep = pstream.read_endpoint(events_dir, max_age_s=180.0)
-        print_mode_banner("FROM PI", f"{goal_txt}  ·  {events_dir}")
-        if ep is None:
-            print(
-                f"  ! No LIVE stream endpoint yet in {events_dir}\n"
-                f"     Start Pi edge — it writes preview_stream.json here,\n"
-                f"     then streams LIVE over TCP (Ethernet port 8765).",
-                file=sys.stderr,
-            )
-        else:
-            print(f"  ✓ Pi stream endpoint {ep['host']}:{ep['port']}")
-        print(
-            f"  Compute    {describe_compute(_COMPUTE)}\n"
-            f"  From-Pi YOLO  imgsz={yolo_imgsz}  conf={from_pi_conf:.2f}  "
-            f"device={plane.resolve_yolo_device()}  "
-            f"(laptop GPU decide; Pi only records motion)"
-        )
-        return run_from_pi(
-            events_dir=events_dir,
-            settings=settings,
-            baseline=baseline,
-            behind=behind,
-            gaa_mode=gaa_mode,
-            goal_txt=goal_txt,
-            h_angle=h_left,
-            v_angle=v_angle,
-            extend_up=extend_up,
-            rotate_deg=rotate_deg,
-            yolo_imgsz=yolo_imgsz,
-            model_path=model_path,
-            conf=from_pi_conf,
-            no_help=bool(args.no_help),
-        )
 
     cam_left = cam_right = None
     src_label_l: int | str
@@ -789,6 +723,9 @@ def main() -> int:
         replay_auto = True
         replay_speed = float(preferred_replay_speed)
         replay_last_advance = time.time()
+        shell.set_call_scene(
+            build_scene(ev_result, baseline_m=baseline, gaa=gaa_mode)
+        )
         t0 = time.time()
         try:
             replay_sbs_cache = build_replay_sbs_cache(
@@ -992,9 +929,10 @@ def main() -> int:
         pos_or = np.array(xyz_or)
 
         def build_projs():
-            return (
-                make_proj_for_side("left", pos_l, h_left, v_angle, focal_px, img_w, img_h),
-                make_proj_for_side("right", pos_r, h_right, v_angle, focal_r, img_w_r, img_h_r),
+            return stereo_projs(
+                clicks, pos_l=pos_l, pos_r=pos_r, nominal=(h_left, h_right, v_angle),
+                focal_l=focal_px, focal_r=focal_r,
+                wh_l=(img_w, img_h), wh_r=(img_w_r, img_h_r),
             )
 
         def build_overlay_projs():
@@ -1880,11 +1818,11 @@ def main() -> int:
                             bhr = record.frames_r[0].shape[0]
                             fx_l, _ = cfg.get_focal_px(bw)
                             fx_r, _ = cfg.get_focal_px(br)
-                            Pb1 = make_proj_for_side(
-                                "left", pos_l, h_left, v_angle, fx_l, bw, bh,
-                            )
-                            Pb2 = make_proj_for_side(
-                                "right", pos_r, h_right, v_angle, fx_r, br, bhr,
+                            Pb1, Pb2 = stereo_projs(
+                                clicks, pos_l=pos_l, pos_r=pos_r,
+                                nominal=(h_left, h_right, v_angle),
+                                focal_l=fx_l, focal_r=fx_r,
+                                wh_l=(bw, bh), wh_r=(br, bhr), click_wh=(img_w, img_h),
                             )
                             # Offline video: use paced source FPS (not Mac loop rate)
                             decide_fps = float(fps_ema)
@@ -1904,23 +1842,10 @@ def main() -> int:
                                     f"conf≤{track_conf:.2f}"
                                     f"{'' if stereo_gate else ', mono fallback'})"
                                 )
-                            # Z=0 = Align posts/mouth plane (same as yellow overlay)
-                            plane_frame = None
-                            if clicks.both_posts_ready():
-                                plane_frame, pnote = plane.fit_goal_plane_from_clicks(
-                                    clicks, Pb1, Pb2,
-                                    pos_l=pos_l, pos_r=pos_r,
-                                    baseline_fallback=baseline,
-                                )
-                                if plane_frame is None:
-                                    print(f"  ! Align plane fit skipped: {pnote}")
-                                else:
-                                    print(f"  · {pnote}")
                             ok = worker.submit(
                                 decide_dets, record.frames_l, record.frames_r,
                                 Pb1, Pb2, pos_l, pos_r, baseline, decide_fps,
                                 z_plane=0.0,
-                                plane_frame=plane_frame,
                                 align_clicks=clicks,
                                 quality_retrack=do_retrack,
                                 model=model if do_retrack else None,

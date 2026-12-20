@@ -5,21 +5,6 @@
 # Alignment clicks / overlay snaps live in:
 #   exports/stereo/plane.json
 # (saved when you Align — re-do only if the cameras move)
-#
-# Pi → laptop shared folder (Ethernet / CIFS):
-#   Pi:     python -m wreneye.edge --out /mnt/share/pi_events
-#   Laptop: python wreneye.py --from-pi
-# Must be the SAME folder the Pi mounts (Windows share → C:\WreneyeShare\pi_events).
-
-[share]
-# Clip inbox + optional CIFS fallback (DETECT_ON / event_*).
-# LIVE + arm/disarm + clip upload prefer TCP Ethernet.
-pi_events_dir = "C:/WreneyeShare/pi_events"
-preview_port = 8765
-# Fixed Pi IP (ICS). Empty = read preview_stream.json from the share.
-preview_host = "192.168.137.147"
-# Laptop listens for Pi motion-clip uploads (HKCL)
-clip_port = 8767
 
 # ── Physical rig ─────────────────────────────────────────────────────────────
 [rig]
@@ -39,7 +24,6 @@ ball_diameter_m = 0.22         # football; sliotar later ≈ 0.07
 cameras_sideways = true
 sideways_rotate_deg = 90       # 90 CW / 270 CCW / 0 off (default until UI saves)
 # Per-cam rotate/flip: use app buttons L⟳ / R⟳ — writes exports/stereo/cam_orient.json
-# (also C:\WreneyeShare\cam_orient.json for the Pi LIVE stream)
 
 # ── Lens (B0332 + LN013 datasheet, sensor upright) ───────────────────────────
 [lens]
@@ -48,7 +32,7 @@ datasheet_vfov_deg = 47.3
 datasheet_width = 1280
 datasheet_height = 800
 # UVC open size. 1280×800 = full ~70° HFOV. 640×480 is a center crop (~39°).
-# If dual-USB stalls on the Pi, temporarily set 640 / 480 and restart edge.
+# If two cameras stall on one USB hub, give each its own port (or set 640 / 480).
 capture_width = 1280
 capture_height = 800
 # Optional: once-per-rig checkerboard file (python -m wreneye.lens_calib)
@@ -70,6 +54,7 @@ yolo_stride_check = 1          # CHECK: YOLO every frame (recording path)
 yolo_stride_rec = 1            # REC: YOLO every frame; clip also quality-retracked
 min_track_frames = 6           # discard shorter clips
 max_buffer_s = 12.0            # hard cap on REC length
+record_fps = 60                # web app: most pictures kept per second (10-120; try 30 if the laptop struggles)
 show_plane = true              # G toggles live; set false to start plane-off
 crop_yolo = true               # motion-crop YOLO on recording path
 

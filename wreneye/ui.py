@@ -107,11 +107,6 @@ def _text_size(s: str, scale: float, thick: int = 1) -> tuple[int, int]:
     return tw, th
 
 
-# YOLO football boxes are often tight on the textured core, not the full disk.
-# Inflate the *painted* box around the same centre (triangulation unchanged).
-BALL_BOX_PAD_SCALE = 1.45
-
-
 def paint_ball_det(
     img: np.ndarray,
     det,
@@ -119,7 +114,6 @@ def paint_ball_det(
     *,
     xyz: tuple[float, float, float] | None = None,
     show_coords: bool = True,
-    box_pad: float = BALL_BOX_PAD_SCALE,
 ) -> None:
     """Draw YOLO ball box + centre (xyxy midpoint — same as trail)."""
     if det is None or img is None:
@@ -131,18 +125,14 @@ def paint_ball_det(
         raw_y2 = float(det[3][3])
         cx_f = 0.5 * (raw_x1 + raw_x2)
         cy_f = 0.5 * (raw_y1 + raw_y2)
-        # Pad outward from centre so the outline covers more of the real ball
-        pad = float(box_pad) if float(box_pad) > 1.0 else 1.0
-        hw = 0.5 * (raw_x2 - raw_x1) * pad
-        hh = 0.5 * (raw_y2 - raw_y1) * pad
         h, w = img.shape[:2]
-        x1 = int(round(max(0.0, cx_f - hw)))
-        y1 = int(round(max(0.0, cy_f - hh)))
-        x2 = int(round(min(float(w - 1), cx_f + hw)))
-        y2 = int(round(min(float(h - 1), cy_f + hh)))
+        x1 = int(round(max(0.0, raw_x1)))
+        y1 = int(round(max(0.0, raw_y1)))
+        x2 = int(round(min(float(w - 1), raw_x2)))
+        y2 = int(round(min(float(h - 1), raw_y2)))
         cx = int(round(cx_f))
         cy = int(round(cy_f))
-        # Box — crisp yellow outline (padded)
+        # Box — crisp yellow outline
         cv2.rectangle(img, (x1, y1), (x2, y2), color, 2, cv2.LINE_AA)
         # Centre locked to box midpoint (trail endpoint)
         cv2.drawMarker(
@@ -735,33 +725,6 @@ def draw_call_banner(
         _text(img, sub, (x0 + (pw - tw2) // 2, y0 + ph - 8), 0.32, MUTED, 1)
 
 
-def draw_live_badge(
-    img: np.ndarray,
-    text: str,
-    color: tuple[int, int, int] = PLAY,
-    *,
-    pulse: float = 1.0,
-) -> None:
-    """Top-left LIVE / status pill — readable over camera preview."""
-    if not text:
-        return
-    # Keep badge short so it doesn't cover the feed
-    shown = text
-    while shown and _text_size(shown, 0.36, 1)[0] > img.shape[1] - 40:
-        shown = shown[:-1]
-    if shown != text and len(shown) > 3:
-        shown = shown[:-3] + "..."
-    tw, th = _text_size(shown, 0.36, 1)
-    x0, y0 = 8, 8
-    _fill_round(img, x0, y0, x0 + tw + 24, y0 + th + 12, BG, 8, 0.78)
-    cv2.rectangle(
-        img, (x0, y0), (x0 + tw + 24, y0 + th + 12), color, 1, cv2.LINE_AA,
-    )
-    r = int(3 + 1.5 * pulse)
-    cv2.circle(img, (x0 + 10, y0 + (th + 12) // 2), r, color, -1, cv2.LINE_AA)
-    _text(img, shown, (x0 + 18, y0 + th + 6), 0.36, TEXT, 1)
-
-
 def draw_queue_badge(
     img: np.ndarray,
     waiting: int,
@@ -808,7 +771,7 @@ def draw_decision_popup(
 ) -> None:
     """
     Compact centered decision card over the pair (GOAL / WIDE / …).
-    Dims the feed; keeps text small so it fits on Pi/laptop windows.
+    Dims the feed; keeps text small so it fits on laptop windows.
     Prefer draw_replay_chrome for instant replay so the plane stays visible.
     """
     if not banner:

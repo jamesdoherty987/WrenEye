@@ -26,7 +26,7 @@ from wreneye import stereo_config as cfg  # noqa: E402
 from wreneye import stereo_plane_calib as plane  # noqa: E402
 from wreneye.cam_orient import orient_from_clip_meta, orient_side  # noqa: E402
 from wreneye.settings import apply_settings, get_settings  # noqa: E402
-from wreneye.stereo_calibrate import make_proj_for_side  # noqa: E402
+from wreneye.cam_angles import stereo_projs  # noqa: E402
 from wreneye.ui import format_crossing_summary  # noqa: E402
 
 
@@ -141,8 +141,16 @@ def main() -> int:
         hr, wr = frames_r[0].shape[:2]
         fx_l, _ = cfg.get_focal_px(w)
         fx_r, _ = cfg.get_focal_px(wr)
-        P1 = make_proj_for_side("left", pos_l, h_left, v_angle, fx_l, w, h)
-        P2 = make_proj_for_side("right", pos_r, h_right, v_angle, fx_r, wr, hr)
+        align_clicks = None
+        pdata = plane.load_plane()
+        if pdata:
+            align_clicks = plane.ClickState()
+            align_clicks.load_dict(pdata.get("clicks") or {})
+        P1, P2 = stereo_projs(
+            align_clicks, pos_l=pos_l, pos_r=pos_r, nominal=(h_left, h_right, v_angle),
+            focal_l=fx_l, focal_r=fx_r, wh_l=(w, h), wh_r=(wr, hr),
+            click_wh=(int(pdata["image_width"]), int(pdata["image_height"])) if pdata else None,
+        )
 
         dets, st = ev.track_clip_quality(
             frames_l, frames_r,
@@ -154,21 +162,8 @@ def main() -> int:
             P1=P1, P2=P2, pos_l=pos_l, pos_r=pos_r,
             require_stereo=True,
         )
-        plane_frame = None
-        align_clicks = None
-        pdata = plane.load_plane()
-        if pdata:
-            align_clicks = plane.ClickState()
-            align_clicks.load_dict((pdata or {}).get("clicks") or {})
-            if align_clicks.both_posts_ready():
-                plane_frame, _ = plane.fit_goal_plane_from_clicks(
-                    align_clicks, P1, P2,
-                    pos_l=pos_l, pos_r=pos_r,
-                    baseline_fallback=baseline,
-                )
         result = ev.decide_from_dets(
             dets, P1, P2, pos_l, pos_r, baseline, z_plane=0.0,
-            plane_frame=plane_frame,
             align_clicks=align_clicks,
         )
         got = result.call.value.upper()

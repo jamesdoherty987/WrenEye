@@ -4,7 +4,8 @@ Run Wreneye on a bundled demo under samples/demo_*/.
 
   python tools/run_demo.py                 # first demo (demo_goal)
   python tools/run_demo.py goal_2          # samples/demo_goal_2
-  python tools/run_demo.py demo_no_cross   # full folder name
+  python tools/run_demo.py demo_post       # full folder name
+  python tools/run_demo.py goal --gaa-goal # draw / measure as a full GAA goal
   python tools/run_demo.py --list
 
 Or Start → Demo clip (picker when several exist).
@@ -30,9 +31,13 @@ def main() -> int:
         "name",
         nargs="?",
         default=None,
-        help="Demo folder name or short id (goal, goal_2, no_goal)",
+        help="Demo folder name or short id (goal, goal_2, post)",
     )
     parser.add_argument("--list", action="store_true", help="List available demos")
+    parser.add_argument(
+        "--gaa-goal", action="store_true",
+        help="6.5 m GAA goal with 7.5 cm radius posts (default: compact, 1.5 cm)",
+    )
     args = parser.parse_args()
 
     demos = list_demos()
@@ -64,6 +69,8 @@ def main() -> int:
         "--video-right",
         str(demo.right),
     ]
+    if args.gaa_goal:
+        sys.argv.append("--gaa-goal")
     return int(wreneye_main() or 0)
 
 

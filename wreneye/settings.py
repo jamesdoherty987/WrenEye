@@ -7,6 +7,7 @@ Priority: CLI args > wreneye.toml > code defaults.
 from __future__ import annotations
 
 import math
+import os
 import sys
 import tomllib
 from dataclasses import dataclass, field
@@ -58,6 +59,7 @@ class AppSettings:
     yolo_stride_rec: int = 1
     min_track_frames: int = 6
     max_buffer_s: float = 12.0
+    record_fps: int = 60  # most pictures kept per second; the cameras may give fewer
     show_plane: bool = True
     crop_yolo: bool = True
 
@@ -88,15 +90,6 @@ class AppSettings:
     # ui
     window_width: int = 1520
     window_height: int = 920
-
-    # Pi → laptop shared folder (Ethernet / CIFS). Empty → auto-detect.
-    # Share is optional fallback; LIVE + arm + clips prefer TCP.
-    pi_events_dir: str = ""
-    # LIVE TCP preview (fixed host preferred; empty → preview_stream.json)
-    preview_port: int = 8765
-    preview_host: str = ""  # e.g. "192.168.137.147" for ICS
-    # Laptop listens here for Pi clip uploads (HKCL)
-    clip_port: int = 8767
 
     source_path: Path | None = None
     raw: dict[str, Any] = field(default_factory=dict)
@@ -164,6 +157,7 @@ def load_settings(path: Path | None = None) -> AppSettings:
     s.yolo_stride_rec = max(1, _g(pipe, "yolo_stride_rec", s.yolo_stride_rec))
     s.min_track_frames = _g(pipe, "min_track_frames", s.min_track_frames)
     s.max_buffer_s = _g(pipe, "max_buffer_s", s.max_buffer_s)
+    s.record_fps = max(10, min(120, int(_g(pipe, "record_fps", s.record_fps))))
     s.show_plane = _g(pipe, "show_plane", s.show_plane)
     s.crop_yolo = _g(pipe, "crop_yolo", s.crop_yolo)
 
@@ -195,11 +189,6 @@ def load_settings(path: Path | None = None) -> AppSettings:
     s.window_width = _g(ui, "window_width", s.window_width)
     s.window_height = _g(ui, "window_height", s.window_height)
 
-    share = data.get("share", {})
-    s.pi_events_dir = str(share.get("pi_events_dir", s.pi_events_dir) or "").strip()
-    s.preview_port = max(1, int(_g(share, "preview_port", s.preview_port)))
-    s.preview_host = str(share.get("preview_host", s.preview_host) or "").strip()
-    s.clip_port = max(1, int(_g(share, "clip_port", s.clip_port)))
     return s
 
 
@@ -280,11 +269,23 @@ def apply_settings(s: AppSettings) -> None:
 
 _SETTINGS: AppSettings | None = None
 
+# Set by --gaa-goal. An env var so demo-switch child processes inherit it.
+_GAA_ENV = "WRENEYE_GAA_GOAL"
+
+
+def force_gaa_goal() -> None:
+    """Use the full GAA goal for this run without editing wreneye.toml."""
+    os.environ[_GAA_ENV] = "1"
+
 
 def get_settings(path: Path | None = None, *, reload: bool = False) -> AppSettings:
     global _SETTINGS
     if _SETTINGS is None or reload:
         _SETTINGS = load_settings(path)
+        if os.environ.get(_GAA_ENV) == "1":
+            _SETTINGS.gaa_goal = True
+            _SETTINGS.baseline_m = GAA_BASELINE_M
+            _SETTINGS.behind_m = GAA_BEHIND_M
         apply_settings(_SETTINGS)
     return _SETTINGS
 
@@ -478,5 +479,7 @@ def save_config_from_ui(
             keyed[(sec, key)] = updates[key]
     if not keyed:
         raise ValueError("No config fields to save")
+    if "gaa_goal" in updates:
+        os.environ.pop(_GAA_ENV, None)  # an explicit choice in Settings wins
     p = patch_toml_keys(path, keyed)
     return get_settings(p, reload=True)

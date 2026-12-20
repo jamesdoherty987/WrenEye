@@ -1,5 +1,5 @@
 """
-Laptop/Pi compute setup.
+Compute setup.
 
 Use the NVIDIA GPU when the CUDA build of PyTorch is installed.
 Tune CPU threads for OpenCV / torch host work without oversubscribing.
@@ -41,17 +41,15 @@ def cuda_ready() -> bool:
         return False
 
 
-def configure_runtime(*, edge: bool = False) -> dict:
+def configure_runtime() -> dict:
     """
     Configure OpenCV / torch for this machine.
 
-    Laptop + CUDA: cudnn benchmark on, more OpenCV threads for resize/CLAHE.
-    Edge/Pi: keep threads low so the ARM cores aren't oversubscribed.
+    With CUDA: cudnn benchmark on, more OpenCV threads for resize/CLAHE.
     """
     import cv2
 
     info: dict = {
-        "edge": bool(edge),
         "cuda": False,
         "device": "cpu",
         "gpu_name": "",
@@ -59,17 +57,6 @@ def configure_runtime(*, edge: bool = False) -> dict:
         "torch_threads": 2,
     }
 
-    if edge:
-        cv2.setNumThreads(2)
-        try:
-            import torch
-
-            torch.set_num_threads(2)
-        except Exception:  # noqa: BLE001
-            pass
-        return info
-
-    # Laptop / desktop
     cpus = max(1, int(os.cpu_count() or 4))
     cv_threads = max(4, min(8, cpus // 2))
     torch_threads = max(4, min(8, cpus // 2))
@@ -130,4 +117,11 @@ def describe_compute(info: dict | None = None) -> str:
             f"CPU only (NVIDIA present — reinstall CUDA torch)  ·  "
             f"cv2×{info.get('cv2_threads', '?')}"
         )
+    try:
+        import torch
+
+        if torch.backends.mps.is_available():
+            return f"Apple GPU  ·  cv2×{info.get('cv2_threads', '?')}"
+    except Exception:  # noqa: BLE001
+        pass
     return f"CPU  ·  cv2×{info.get('cv2_threads', '?')}"

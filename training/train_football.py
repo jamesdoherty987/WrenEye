@@ -20,7 +20,7 @@ DATA_YAML = PROJECT_ROOT / "dataset" / "football" / "yolo" / "data.yaml"
 RUNS_DIR = PROJECT_ROOT / "training" / "runs"
 MODELS_DIR = PROJECT_ROOT / "models"
 
-# Small model = faster on Mac/Pi; good starting point with ~100 images.
+# Small model = faster on a laptop; good starting point with ~100 images.
 BASE_MODEL = "yolov8n.pt"
 EPOCHS = 50
 IMAGE_SIZE = 640

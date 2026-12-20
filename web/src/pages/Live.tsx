@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { ApiError, getDemos, postAction, setSource } from "../api/client";
 import { CamPanel } from "../components/CamPanel";
 import { KeepSaveDialog, type KeepSaveFields } from "../components/KeepSaveDialog";
+import { OrthoPanel } from "../components/OrthoView";
 import { TooltipButton } from "../components/TooltipButton";
 import { callMeaning, callTitle } from "../callLabels";
 import type { DemoItem, SessionState, Toast } from "../types";
@@ -24,6 +25,9 @@ export function LivePage({
   const [demos, setDemos] = useState<DemoItem[]>([]);
   const [busy, setBusy] = useState(false);
   const [saveOpen, setSaveOpen] = useState(false);
+  // Drawing beside the replay video; the choice sticks from replay to replay
+  const [drawing, setDrawing] = useState(true);
+  const [camAspect, setCamAspect] = useState(0.625);
   const replayCmdLock = useRef(false);
 
   useEffect(() => {
@@ -105,6 +109,10 @@ export function LivePage({
         replayCmd("replay_toggle");
         return;
       }
+      if (key === "v" || key === "V") {
+        setDrawing((on) => !on);
+        return;
+      }
       if (key === "ArrowLeft") {
         e.preventDefault();
         e.stopPropagation();
@@ -155,6 +163,7 @@ export function LivePage({
   const deciding = phase === "deciding";
   const mode = state?.mode || "demo";
   const call = state?.call;
+  const showDrawing = inReplay && drawing && !!call?.ortho_id;
   const demoName = state?.demo || demos[0]?.name || "";
   const currentDemo = demos.find((d) => d.name === demoName);
   const clipLabel = currentDemo?.label || demoName || "No clip selected";
@@ -184,6 +193,7 @@ export function LivePage({
   }
 
   const armed = !!state?.detect_armed && mode !== "demo";
+  const cameraNote = state?.watch_status || state?.source_message || "My cameras";
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-black">
@@ -195,7 +205,7 @@ export function LivePage({
 
       <div className="flex h-9 shrink-0 items-center gap-2 border-b border-ink-700 bg-ink-950 px-2">
         <div className="seg">
-          {(["demo", "local", "pi"] as const).map((m) => (
+          {(["demo", "local"] as const).map((m) => (
             <TooltipButton
               key={m}
               className={mode === m ? "seg-item-on" : "seg-item"}
@@ -207,7 +217,7 @@ export function LivePage({
                 })
               }
             >
-              {m === "pi" ? "Pi" : m === "local" ? "My cameras" : "Demo"}
+              {m === "local" ? "My cameras" : "Demo"}
             </TooltipButton>
           ))}
         </div>
@@ -262,11 +272,27 @@ export function LivePage({
             ) : null}
           </>
         ) : (
-          <span className="min-w-0 flex-1 truncate font-mono text-xs text-mist-500">
-            {state?.source_message || (mode === "local" ? "Local cameras" : "Pi cameras")}
+          <span
+            className="min-w-0 flex-1 truncate text-xs text-mist-300"
+            title={cameraNote}
+            role="status"
+          >
+            {cameraNote}
           </span>
         )}
 
+        {inReplay && call?.ortho_id ? (
+          <button
+            type="button"
+            aria-pressed={drawing}
+            className={`${drawing ? "seg-item-on" : "seg-item"} ml-auto shrink-0 border border-ink-700`}
+            title="Show or hide the drawing (V)"
+            onClick={() => setDrawing((on) => !on)}
+            onMouseDown={(e) => e.preventDefault()}
+          >
+            Drawing
+          </button>
+        ) : null}
         {!inReplay ? (
           <div className="ml-auto flex shrink-0 items-center gap-1">
             <TooltipButton
@@ -377,38 +403,47 @@ export function LivePage({
         ) : null}
       </div>
 
-      {/* Side-by-side at natural aspect — full FOV, no crop */}
-      <div className="flex min-h-0 flex-1 items-stretch justify-center gap-px overflow-hidden bg-black">
-        <CamPanel
-          fill
-          label="L"
-          src={leftSrc}
-          active={inAlign && state?.align_step?.side === "L"}
-          emptyText={switching ? "Opening…" : ready ? "" : "No source"}
-          onClickFrame={
-            inAlign
-              ? (x, y, viewW, viewH) =>
-                  light(() =>
-                    postAction("align_click", { side: "L", x, y, view_w: viewW, view_h: viewH }),
-                  )
-              : undefined
-          }
-        />
-        <CamPanel
-          fill
-          label="R"
-          src={rightSrc}
-          active={inAlign && state?.align_step?.side === "R"}
-          emptyText={switching ? "Opening…" : ready ? "" : "No source"}
-          onClickFrame={
-            inAlign
-              ? (x, y, viewW, viewH) =>
-                  light(() =>
-                    postAction("align_click", { side: "R", x, y, view_w: viewW, view_h: viewH }),
-                  )
-              : undefined
-          }
-        />
+      {/* Cams at natural aspect, no crop; the drawing fills the width they can't use */}
+      <div className="flex min-h-0 flex-1 bg-black [container-type:size] max-md:flex-col">
+        <div
+          className={`flex min-h-0 min-w-0 items-stretch justify-center gap-px overflow-hidden ${
+            showDrawing ? "shrink-0 max-md:h-1/2 md:w-[var(--cams-w)]" : "flex-1"
+          }`}
+          style={{ "--cams-w": `min(55cqw, ${200 * camAspect}cqh)` } as CSSProperties}
+        >
+          <CamPanel
+            fill
+            label="L"
+            onAspect={setCamAspect}
+            src={leftSrc}
+            active={inAlign && state?.align_step?.side === "L"}
+            emptyText={switching ? "Opening…" : ready ? "" : "No source"}
+            onClickFrame={
+              inAlign
+                ? (x, y, viewW, viewH) =>
+                    light(() =>
+                      postAction("align_click", { side: "L", x, y, view_w: viewW, view_h: viewH }),
+                    )
+                : undefined
+            }
+          />
+          <CamPanel
+            fill
+            label="R"
+            src={rightSrc}
+            active={inAlign && state?.align_step?.side === "R"}
+            emptyText={switching ? "Opening…" : ready ? "" : "No source"}
+            onClickFrame={
+              inAlign
+                ? (x, y, viewW, viewH) =>
+                    light(() =>
+                      postAction("align_click", { side: "R", x, y, view_w: viewW, view_h: viewH }),
+                    )
+                : undefined
+            }
+          />
+        </div>
+        {showDrawing && call ? <OrthoPanel key={call.ortho_id} frame={call.frame_i} /> : null}
       </div>
 
       {inReplay && call ? (

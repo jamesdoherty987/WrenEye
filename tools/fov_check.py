@@ -6,7 +6,6 @@ OV9281 datasheet: 70° H @ 1280×800. VGA 640×480 is often a *center crop*
 (not binning) → roughly half the FOV. That would explain needing a huge
 upward tilt to see the near post.
 
-  # On the Pi (one cam at a time is gentler on USB):
   python tools/fov_check.py --device 0
   python tools/fov_check.py --device 2 --out-dir /tmp/fov
 

@@ -13,7 +13,7 @@ SAMPLES = ROOT / "samples"
 ENTRY = ROOT / "wreneye.py"
 
 # Prefer this order in pickers / default launch
-_PREFERRED = ("demo_goal", "demo_goal_2", "demo_no_cross", "demo_post", "demo_wide")
+_PREFERRED = ("demo_goal", "demo_goal_2", "demo_post", "demo_wide")
 
 
 @dataclass(frozen=True)
@@ -49,12 +49,6 @@ def _call_display(call: str) -> str:
     if not c:
         return ""
     return c.upper().replace("_", " ")
-
-
-_DEMO_ALIASES: dict[str, str] = {
-    "no_cross": "demo_no_cross",
-    "no_goal": "demo_no_cross",
-}
 
 
 # Back-compat aliases (first / default demo)
@@ -114,10 +108,8 @@ def demo_paths(name: str | None = None) -> tuple[Path, Path] | None:
     if not demos:
         return None
     if name:
-        key = name.strip().lower()
-        canon = _DEMO_ALIASES.get(key, name)
         for d in demos:
-            if d.name == canon or d.name == f"demo_{canon}" or d.name == name or d.name == f"demo_{name}":
+            if d.name in (name, f"demo_{name}"):
                 return d.left, d.right
         return None
     return demos[0].left, demos[0].right
@@ -129,10 +121,8 @@ def get_demo(name: str | None = None) -> DemoClip | None:
         return None
     if not name:
         return demos[0]
-    key = name.strip().lower()
-    canon = _DEMO_ALIASES.get(key, name)
     for d in demos:
-        if d.name == canon or d.name == f"demo_{canon}" or d.name == name or d.name == f"demo_{name}":
+        if d.name in (name, f"demo_{name}"):
             return d
     return None
 

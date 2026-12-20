@@ -25,6 +25,11 @@ from wreneye.charuco_board import (
     save_side_to_store,
     solve_intrinsics_charuco,
 )
+from wreneye.compute import (
+    configure_runtime,
+    describe_compute,
+    warn_cpu_torch_with_nvidia,
+)
 from wreneye.demo_clip import list_demos
 from wreneye.event_pipeline import EVENTS_DIR, SAVED_DIR
 from wreneye.lens_calib import MIN_CAPTURES, load_lens_calib
@@ -40,6 +45,10 @@ from wreneye.web_session import SESSION, EXPORTS
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 WEB_DIST = PROJECT_ROOT / "web" / "dist"
+
+COMPUTE = configure_runtime()  # GPU + CPU thread setup, before any model loads
+warn_cpu_torch_with_nvidia()
+LOG.info(f"Running on {describe_compute(COMPUTE)}")
 
 app = FastAPI(title="Wreneye", version="1.0")
 app.add_middleware(
@@ -126,12 +135,20 @@ def demos():
 class SourceBody(BaseModel):
     mode: str
     demo: str | None = None
+    left: int | str | None = None
+    right: int | str | None = None
 
 
 @app.post("/api/source")
 def set_source(body: SourceBody):
-    state = SESSION.set_source(body.mode, body.demo)
+    cameras = None if body.left is None or body.right is None else (body.left, body.right)
+    state = SESSION.set_source(body.mode, body.demo, cameras)
     return _ok(state)
+
+
+@app.get("/api/cameras")
+def cameras():
+    return {"cameras": SESSION.list_cameras()}
 
 
 class ActionBody(BaseModel):
@@ -156,16 +173,19 @@ def frame_side(side: str):
     return Response(content=data, media_type="image/jpeg")
 
 
+@app.get("/api/replay/ortho")
+def replay_ortho():
+    """Goal + per-frame ball for the plan / elevation / end views."""
+    return {"scene": SESSION.ortho_scene()}
+
+
 # —— settings ——
 @app.get("/api/settings")
 def settings_get():
     s = get_settings(reload=True)
     flat = {key: getattr(s, key) for _, key in CONFIG_UI_KEYS}
-    # Extra read-only / editable network fields for the Settings page
+    # Shown for reference on the Settings page
     flat.update({
-        "preview_host": s.preview_host,
-        "preview_port": s.preview_port,
-        "clip_port": s.clip_port,
         "motion_diff_threshold": s.motion_diff_threshold,
         "motion_min_blob_area": s.motion_min_blob_area,
         "plane_cross_m": s.plane_cross_m,

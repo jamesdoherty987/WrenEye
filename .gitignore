@@ -47,7 +47,7 @@ exports/**/*.csv
 exports/**/*.jpg
 exports/**/*.jpeg
 exports/**/*.png
-# Runtime event results / Pi inbox / kept replays (keep folders via .gitkeep)
+# Runtime event results / old Pi clips / kept replays (keep folders via .gitkeep)
 exports/stereo/events/**
 !exports/stereo/events/.gitkeep
 exports/stereo/pi_events/**
@@ -57,4 +57,5 @@ exports/stereo/saved/**
 # Local / machine-specific stereo state
 exports/stereo/plane.json
 exports/stereo/cam_orient.json
+exports/stereo/cameras.json
 !exports/**/.gitkeep

@@ -2,6 +2,7 @@
 Wreneye web UI entry point.
 
     python -m wreneye.web
+    python -m wreneye.web --gaa-goal          # full GAA goal
     python -m wreneye.web --port 8787
     python -m wreneye.web --port 8787 --force   # free the port first
 """
@@ -88,6 +89,24 @@ def _force_free_port(port: int) -> None:
             )
 
 
+def _ask_for_camera() -> None:
+    """
+    macOS only lets a program ask for camera permission from its main thread, and
+    the server opens cameras from others, so ask here the first time.
+    """
+    from wreneye import stereo_plane_calib as plane
+
+    access = plane.mac_camera_access()
+    if access == "ask":
+        import cv2
+
+        print("  macOS will ask to use the camera: click Allow.")
+        cv2.VideoCapture(0, cv2.CAP_AVFOUNDATION).release()
+        access = plane.mac_camera_access()
+    if access == "denied":
+        print(f"  ! {plane.CAMERA_DENIED_HINT}\n    (Demos work without it.)")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Wreneye React UI server")
     parser.add_argument("--host", default="127.0.0.1")
@@ -98,7 +117,16 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Kill whatever is already listening on --port, then start",
     )
+    parser.add_argument(
+        "--gaa-goal",
+        action="store_true",
+        help="Full GAA goal: 6.5 m wide, 7.5 cm radius posts",
+    )
     args = parser.parse_args(argv)
+    if args.gaa_goal:
+        from wreneye.settings import force_gaa_goal
+
+        force_gaa_goal()
 
     try:
         import uvicorn
@@ -143,6 +171,7 @@ def main(argv: list[str] | None = None) -> int:
                 )
             return 1
 
+    _ask_for_camera()
     print(f"  Wreneye web → http://{args.host}:{args.port}")
     print("  Dev UI: cd web && npm run dev  (proxies /api + /ws here)")
     uvicorn.run(

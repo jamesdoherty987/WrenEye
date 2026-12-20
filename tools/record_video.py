@@ -1,7 +1,7 @@
 """
 Record video from the USB camera for the dataset.
 
-Arducam UC-844 is USB so this uses OpenCV VideoCapture (works on Windows + Pi).
+Arducam UC-844 is USB so this uses OpenCV VideoCapture (Mac / Windows / Linux).
 
 Exposure adjusts automatically from the scene brightness — no keys needed for that.
 

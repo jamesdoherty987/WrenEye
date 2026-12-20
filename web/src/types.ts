@@ -33,10 +33,41 @@ export type CallState = {
   note: string;
   confidence?: number;
   confidence_note?: string;
+  ortho_id?: number;
+};
+
+/** Metres: X to the right post, Y up from the crossbar, Z into the field. */
+export type OrthoScene = {
+  gaa: boolean;
+  width: number;
+  half: number;
+  post_r: number;
+  ball_r: number;
+  ground_y: number;
+  post_top: number;
+  net: number;
+  bounds: { x0: number; x1: number; y0: number; y1: number; z0: number; z1: number };
+  /** Per frame [x, y, z, tracked]; tracked = 0 where a short gap was bridged. */
+  ball: ([number, number, number, number] | null)[];
+  /** [frame, x, y, z], drawn up to the current frame; passes through `cross`. */
+  trail: [number, number, number, number][];
+  cross: { x: number; y: number | null; from_image: boolean } | null;
+  summary: string;
+  cams: {
+    side: "L" | "R";
+    pos: [number, number, number];
+    /** End of the centre line of sight. */
+    aim: [number, number, number];
+    /** Outline of the field of view, per drawing. */
+    fov: Record<"front" | "end" | "plan", [number, number, number][]>;
+    tilt: number;
+    roll: number;
+  }[];
+  cams_at: string;
 };
 
 export type SessionState = {
-  mode: "local" | "pi" | "demo" | string;
+  mode: "local" | "demo" | string;
   demo: string | null;
   phase: string;
   source_ready: boolean;
@@ -46,6 +77,10 @@ export type SessionState = {
   fps: number;
   ae_on: boolean;
   detect_armed: boolean;
+  /** What the cameras are doing while watching, or what's wrong with them. */
+  watch_status: string;
+  /** [left, right] camera ids while the cameras are on. */
+  cameras: [CameraItem["id"], CameraItem["id"]] | null;
   orient: string;
   orient_left: string;
   orient_right: string;
@@ -64,6 +99,11 @@ export type LogEntry = {
   hint?: string;
   code?: string;
   detail?: string;
+};
+
+export type CameraItem = {
+  id: number | string;
+  name: string;
 };
 
 export type DemoItem = {

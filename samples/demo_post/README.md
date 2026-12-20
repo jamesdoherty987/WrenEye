@@ -1,7 +1,7 @@
-# demo_no_cross
+# demo_post
 
-NO GOAL sample (Pi `event_20261206_201800_612`).
+OFF THE POST sample: the ball hits the right post (Pi `event_20261206_201800_612`).
 
 ```bash
-python tools/run_demo.py no_goal
+python tools/run_demo.py post
 ```

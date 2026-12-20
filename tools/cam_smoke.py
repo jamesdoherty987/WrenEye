@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """
-Minimal USB camera smoke test — no Align, YOLO, share, or LIVE stream.
+Minimal USB camera smoke test — no Align or YOLO.
 
-  # List USB capture nodes only (won't hang on Pi ISP/codec)
+  # List USB cameras
   python tools/cam_smoke.py --list
 
-  # Grab one JPEG from a device (SSH-friendly)
+  # Grab one JPEG from a device without a window
   python tools/cam_smoke.py --device 0 --out /tmp/cam0.jpg
   python tools/cam_smoke.py --device /dev/v4l/by-path/…-video-index0 --out /tmp/camL.jpg
 

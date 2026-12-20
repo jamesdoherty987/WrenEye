@@ -7,6 +7,7 @@ export function CamPanel({
   onClickFrame,
   emptyText,
   fill,
+  onAspect,
 }: {
   label: string;
   src: string;
@@ -15,6 +16,8 @@ export function CamPanel({
   emptyText?: string;
   /** Fill parent height (Live/replay). Never crops — letterboxes if needed. */
   fill?: boolean;
+  /** Width / height of the picture, whenever one loads. */
+  onAspect?: (aspect: number) => void;
 }) {
   // Hold last good frame so brief src gaps never flash empty.
   const [shown, setShown] = useState(src);
@@ -42,6 +45,7 @@ export function CamPanel({
             className="max-h-full max-w-full object-contain"
             style={{ width: "auto", height: "auto", objectFit: "contain" }}
             draggable={false}
+            onLoad={(e) => onAspect?.(e.currentTarget.naturalWidth / e.currentTarget.naturalHeight)}
             onClick={(e) => {
               if (!onClickFrame) return;
               const rect = e.currentTarget.getBoundingClientRect();

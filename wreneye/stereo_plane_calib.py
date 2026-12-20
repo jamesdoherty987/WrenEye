@@ -69,6 +69,7 @@ import argparse
 import json
 import math
 import platform
+import subprocess
 import sys
 import threading
 import time
@@ -81,9 +82,9 @@ from ultralytics import YOLO
 
 from wreneye.auto_exposure import try_set
 from wreneye import stereo_config as cfg
+from wreneye.cam_angles import stereo_projs
 from wreneye.sky_motion import SkyMotionDetector
 from wreneye.stereo_calibrate import (
-    make_proj_for_side,
     project_world,
     triangulate_3d,
     calib_centres_from_dets,
@@ -94,7 +95,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 PLANE_PATH = PROJECT_ROOT / "exports" / "stereo" / "plane.json"
 CAMERAS_PATH = PROJECT_ROOT / "exports" / "stereo" / "cameras.json"
 STILL_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".webp", ".tif", ".tiff"}
-CAMERA_PROBE_MAX = 32  # Pi USB cams often renumber well above 0–5
+CAMERA_PROBE_MAX = 8
 
 COCO_MODEL = "yolov8n.pt"
 SPORTS_BALL_CLASS = 32
@@ -118,7 +119,7 @@ SEARCH_STRIDE = 3             # hunting after motion, before a 3D track exists
 NEAR_STRIDE = 1               # at the posts: keep every frame for score calls
 ARM_AFTER_MOTION = 12         # keep detector hot this many frames after motion
 STALE_DET_FRAMES = 18         # drop held boxes if YOLO hasn't run this long
-YOLO_DEVICE = "auto"          # laptop: cuda/mps; Pi/edge: falls back to cpu
+YOLO_DEVICE = "auto"          # cuda / mps, else cpu
 
 # Dual UVC cams (e.g. Arducam OV9281) need MJPEG at modest res or V4L2 times out.
 # Native OV9281 / B0332 mode — full lens FOV (VGA 640×480 is a center crop).
@@ -223,7 +224,7 @@ def _is_capture_symlink_name(name: str) -> bool:
 
 
 def list_linux_camera_links() -> list[dict[str, str]]:
-    """Stable udev links under /dev/v4l/by-id and by-path (Linux/Pi)."""
+    """Stable udev links under /dev/v4l/by-id and by-path (Linux)."""
     rows: list[dict[str, str]] = []
     if platform.system() != "Linux":
         return rows
@@ -327,7 +328,9 @@ def _backends() -> list[tuple[str, int]]:
         return [("AVFoundation", cv2.CAP_AVFOUNDATION), ("default", cv2.CAP_ANY)]
     if s == "Linux":
         return [("V4L2", cv2.CAP_V4L2), ("default", cv2.CAP_ANY)]
-    return [("MSMF", cv2.CAP_MSMF), ("DirectShow", cv2.CAP_DSHOW), ("default", cv2.CAP_ANY)]
+    # DirectShow first: it opens at once and honours MJPG + frame rate. MSMF often
+    # ignores both, which leaves a 1280x800 USB camera on ~10 fps raw video.
+    return [("DirectShow", cv2.CAP_DSHOW), ("MSMF", cv2.CAP_MSMF), ("default", cv2.CAP_ANY)]
 
 
 def open_camera(
@@ -412,25 +415,16 @@ def open_camera(
             return cap
         cap.release()
         last_err = f"Camera {index} via {name}: no valid frames at MJPG {w}×{h_cap}."
+    if mac_camera_access() != "ok":
+        last_err = CAMERA_DENIED_HINT
     raise RuntimeError(last_err)
 
 
-def open_camera_pair(
-    left: int | str,
-    right: int | str,
-    width: int | None = None,
-    height: int | None = None,
-    fps: float = 0.0,
-) -> tuple[cv2.VideoCapture, cv2.VideoCapture]:
-    """Open both cameras at MJPG DEFAULT_CAM (full FOV 1280×800 unless overridden)."""
-    _ = fps  # keep signature; don't force FPS on dual USB
-    w = DEFAULT_CAM_W if width is None else int(width)
-    h = DEFAULT_CAM_H if height is None else int(height)
-    print(f"  Opening L={left!r} R={right!r} (MJPG {w}×{h})...")
-    return (
-        open_one_camera(left, width=w, height=h),
-        open_one_camera(right, width=w, height=h),
-    )
+def _set_camera_fps(cap: cv2.VideoCapture, fps: float) -> None:
+    """Ask for a frame rate. Setting one can drop MJPG, so ask for that again."""
+    try_set(cap, cv2.CAP_PROP_FPS, float(fps))
+    if int(cap.get(cv2.CAP_PROP_FOURCC) or 0) != int(_fourcc_mjpg()):
+        try_set(cap, cv2.CAP_PROP_FOURCC, _fourcc_mjpg())
 
 
 def probe_camera(index: int) -> tuple[bool, str]:
@@ -448,24 +442,82 @@ def probe_camera(index: int) -> tuple[bool, str]:
     return True, f"{w}×{h}"
 
 
-def _is_pi_platform_v4l_name(name: str) -> bool:
-    """True for bcm2835 codec/ISP / mailbox nodes — not USB cams."""
-    n = name.lower()
-    return (
-        n.startswith("platform-")
-        or "mailbox" in n
-        or "bcm2835" in n
-        or "codec" in n
-        or "hevc" in n
-    )
+def mac_camera_access() -> str:
+    """macOS camera permission for this app: ask, ok or denied ("ok" elsewhere)."""
+    if platform.system() != "Darwin":
+        return "ok"
+    try:
+        import ctypes
+
+        ctypes.CDLL("/System/Library/Frameworks/AVFoundation.framework/AVFoundation")
+        objc = ctypes.CDLL("/usr/lib/libobjc.A.dylib")
+        ptr = ctypes.c_void_p
+        objc.objc_getClass.restype = objc.sel_registerName.restype = ptr
+        objc.objc_getClass.argtypes = objc.sel_registerName.argtypes = [ctypes.c_char_p]
+        send = ctypes.cast(objc.objc_msgSend, ptr).value
+        to_str = ctypes.CFUNCTYPE(ptr, ptr, ptr, ctypes.c_char_p)(send)
+        status_of = ctypes.CFUNCTYPE(ctypes.c_long, ptr, ptr, ptr)(send)
+        video = to_str(
+            objc.objc_getClass(b"NSString"),
+            objc.sel_registerName(b"stringWithUTF8String:"), b"vide",
+        )
+        status = status_of(
+            objc.objc_getClass(b"AVCaptureDevice"),
+            objc.sel_registerName(b"authorizationStatusForMediaType:"), video,
+        )
+    except (OSError, AttributeError):
+        return "ok"
+    return {0: "ask", 3: "ok"}.get(int(status), "denied")
+
+
+CAMERA_DENIED_HINT = (
+    "macOS is blocking the camera. Open System Settings → Privacy & Security → Camera, "
+    "switch on the app you started Wreneye from (Terminal, VS Code…), then start it again."
+)
+
+_BUILT_IN_WORDS = (
+    "facetime", "built-in", "macbook", "imac", "studio display",
+    "iphone", "ipad", "desk view", "virtual", "obs",
+)
+
+
+def named_cameras() -> list[dict]:
+    """
+    Connected cameras with names, without switching any of them on (macOS only).
+
+    [{index, name, uid, extra}]: extra marks laptop / phone / virtual cameras.
+    OpenCV numbers Mac cameras by sorted unique id, so indexes move when one is
+    unplugged; the uid stays with the USB port.
+    """
+    if platform.system() != "Darwin":
+        return []
+    try:
+        out = subprocess.run(
+            ["system_profiler", "SPCameraDataType", "-json"],
+            capture_output=True, timeout=10, check=True,
+        ).stdout
+        rows = json.loads(out).get("SPCameraDataType") or []
+    except (OSError, subprocess.SubprocessError, json.JSONDecodeError):
+        return []
+    rows = [r for r in rows if r.get("spcamera_unique-id")]
+    rows.sort(key=lambda r: r["spcamera_unique-id"])
+    cams = []
+    for i, r in enumerate(rows):
+        name = str(r.get("_name") or f"Camera {i}")
+        cams.append({
+            "index": i,
+            "name": name,
+            "uid": str(r["spcamera_unique-id"]),
+            "extra": any(w in name.lower() for w in _BUILT_IN_WORDS),
+        })
+    return cams
 
 
 def list_cameras(max_index: int = CAMERA_PROBE_MAX) -> list[tuple[int, str]]:
     """
     Return [(index, size_str), ...] for cameras that open.
 
-    On Linux only probes low indexes that look like real /dev/videoN USB
-    nodes — never the Pi ISP/codec devices (those hang OpenCV).
+    On Linux only probes /dev/videoN nodes that belong to a USB camera.
     """
     found: list[tuple[int, str]] = []
     if platform.system() == "Linux":
@@ -491,134 +543,14 @@ def list_cameras(max_index: int = CAMERA_PROBE_MAX) -> list[tuple[int, str]]:
                 found.append((i, detail))
         return found
 
-    for i in range(max_index):
+    named = named_cameras()
+    for i in range(len(named) or max_index):
         ok, detail = probe_camera(i)
         if ok:
-            found.append((i, detail))
+            found.append((i, f"{named[i]['name']}, {detail}" if named else detail))
+        elif not named and i > 3:
+            break  # camera numbers run on from 0
     return found
-
-
-def _v4l_can_grab(spec: str, *, tries: int = 4) -> bool:
-    """True if OpenCV can open this V4L node and read one frame."""
-    cap = None
-    try:
-        cap = cv2.VideoCapture(spec, cv2.CAP_V4L2)
-        if not cap.isOpened():
-            return False
-        for _ in range(max(1, tries)):
-            ok, frame = cap.read()
-            if ok and frame is not None and getattr(frame, "size", 0) > 0:
-                return True
-            time.sleep(0.02)
-        return False
-    except Exception:
-        return False
-    finally:
-        if cap is not None:
-            try:
-                cap.release()
-            except Exception:
-                pass
-
-
-def list_working_cameras(
-    width: int | None = None,
-    height: int | None = None,
-) -> list[tuple[str, str]]:
-    """
-    Return [(spec, hint), ...] for USB capture nodes that grab frames.
-
-    Linux: only /dev/v4l/by-path usb-…-video-index0 (skips Pi ISP/codec).
-    macOS/Windows: probe indices with the platform backend.
-    """
-    _ = (width, height)
-    info: dict[str, str] = {}
-
-    def _hint(r: dict[str, str]) -> str:
-        name = r.get("name") or ""
-        device = r.get("device") or ""
-        if r.get("kind") == "by-path" and "usb-" in name:
-            part = name.split("usb-", 1)[-1]
-            part = part.split("-video", 1)[0]
-            return f"usb-{part} → {device}"
-        if r.get("kind") == "by-id":
-            return f"{name[:40]} → {device}"
-        return device or (r.get("kind") or "")
-
-    rows = list_linux_camera_links()
-    # USB capture links only — never platform-fe… mailbox / codec nodes
-    for kind in ("by-path", "by-id"):
-        for r in rows:
-            if r["kind"] != kind or r["role"] != "capture":
-                continue
-            name = r.get("name") or ""
-            if _is_pi_platform_v4l_name(name):
-                continue
-            if kind == "by-path" and "usb-" not in name.lower():
-                continue
-            link = r.get("link") or ""
-            device = r.get("device") or ""
-            if not link or not Path(link).exists():
-                continue
-            if not device.startswith("/dev/video"):
-                continue
-            if link not in info:
-                info[link] = _hint(r)
-
-    # Verify USB candidates (do not fall back to probing all /dev/video*)
-    if info and platform.system() == "Linux":
-        verified: dict[str, str] = {}
-        for spec, hint in info.items():
-            if _v4l_can_grab(spec):
-                verified[spec] = hint or "ok"
-            else:
-                device = ""
-                try:
-                    device = str(Path(spec).resolve())
-                except OSError:
-                    pass
-                if (
-                    device
-                    and device != spec
-                    and device.startswith("/dev/video")
-                    and _v4l_can_grab(device)
-                ):
-                    verified[device] = (hint or "") + " (resolved)"
-        info = verified
-
-    # macOS / Windows: no /dev/v4l — probe indices (needed for --list).
-    if not info and platform.system() != "Linux":
-        for name, backend in _backends():
-            found_any = False
-            for i in range(6):
-                cap = cv2.VideoCapture(i, backend)
-                if not cap.isOpened():
-                    cap.release()
-                    continue
-                ok, frame = False, None
-                for _ in range(8):
-                    ok, frame = cap.read()
-                    if ok and frame is not None and getattr(frame, "size", 0) > 0:
-                        break
-                    time.sleep(0.02)
-                cap.release()
-                if ok and frame is not None and getattr(frame, "size", 0) > 0:
-                    info[str(i)] = f"{name} index {i}"
-                    found_any = True
-            if found_any:
-                break
-            time.sleep(0.1)
-
-    items = sorted(info.items(), key=lambda kv: kv[0])
-
-    stereoish = [
-        (d, h) for d, h in items
-        if any(tok in (h + d).lower() for tok in ("arducam", "ov9281", "b0332", "ln013"))
-    ]
-    if len(stereoish) >= 2:
-        return stereoish
-
-    return items
 
 
 def probe_dual_stream(
@@ -654,17 +586,21 @@ class LatestFrameCam:
         name: str = "cam",
         *,
         stale_s: float = 1.5,
+        rest_s: float = 0.04,
+        on_frame: threading.Event | None = None,
     ) -> None:
         self.cap = cap
         self.name = name
         self.stale_s = max(0.4, float(stale_s))
+        self.rest_s = float(rest_s)  # pause after each picture; 0 = take every one
+        self._on_frame = on_frame  # set whenever a new picture arrives
         self._lock = threading.Lock()
         self._frame: np.ndarray | None = None
         self._ok_reads = 0
         self._fail_reads = 0
         self._seq = 0  # increments only when the image content changes
         self._last_ok_t = 0.0
-        self._started_t = time.time()
+        self._started_t = time.perf_counter()
         self._warmup_s = 3.0  # don't treat "no frame yet" as dead during USB spin-up
         self._last_thumb: np.ndarray | None = None
         self._same_thumb_since = 0.0
@@ -677,11 +613,11 @@ class LatestFrameCam:
 
     @staticmethod
     def _thumb(frame: np.ndarray) -> np.ndarray:
-        """Tiny grayscale thumb — exact equality means the driver reused one buffer."""
-        small = cv2.resize(frame, (48, 36), interpolation=cv2.INTER_AREA)
-        if small.ndim == 3:
-            small = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
-        return small
+        """
+        A sprinkling of raw pixels: exact equality means the driver reused one
+        buffer. Not averaged, or a still sky would look like a frozen camera.
+        """
+        return frame[::8, ::8].copy()
 
     def _loop(self) -> None:
         while not self._stop.is_set():
@@ -693,7 +629,7 @@ class LatestFrameCam:
                 ok, frame = cap.read()
             except Exception:
                 ok, frame = False, None
-            now = time.time()
+            now = time.perf_counter()
             if ok and frame is not None and getattr(frame, "size", 0) > 0:
                 thumb = self._thumb(frame)
                 with self._lock:
@@ -718,8 +654,10 @@ class LatestFrameCam:
                         self._last_thumb = thumb
                         self._same_thumb_since = 0.0
                         self._frozen = False
-                # ~25 Hz max — leaves USB bandwidth for the sibling camera.
-                time.sleep(0.04)
+                if self._on_frame is not None:
+                    self._on_frame.set()
+                if self.rest_s > 0:
+                    time.sleep(self.rest_s)
             else:
                 with self._lock:
                     self._fail_reads += 1
@@ -735,25 +673,26 @@ class LatestFrameCam:
         ok, frame, _ts = self.read_ts(retries=retries)
         return ok, frame
 
-    def read_ts(self, retries: int = 5) -> tuple[bool, np.ndarray | None, float]:
+    def read_ts(self, retries: int = 5, *, copy: bool = True) -> tuple[bool, np.ndarray | None, float]:
         """
-        Like read(), plus the grab timestamp (time.time when the frame arrived).
+        Like read(), plus the grab timestamp (perf_counter when it arrived; time.time is
+        only good to ~15 ms on Windows). copy=False if you won't draw on it.
 
         Used to pair L/R within a small skew window for stereo.
         """
         for _ in range(max(1, int(retries))):
             with self._lock:
-                frame = None if self._frame is None else self._frame.copy()
+                frame = self._frame.copy() if copy and self._frame is not None else self._frame
                 last_ok = self._last_ok_t
                 frozen = self._frozen
-            now = time.time()
+            now = time.perf_counter()
             if frame is not None and not frozen and last_ok > 0 and (now - last_ok) < self.stale_s:
                 return True, frame, float(last_ok)
             if frame is not None and (frozen or (last_ok > 0 and (now - last_ok) >= self.stale_s)):
                 return False, frame, float(last_ok)
             time.sleep(0.02)
         with self._lock:
-            frame = None if self._frame is None else self._frame.copy()
+            frame = self._frame.copy() if copy and self._frame is not None else self._frame
             last_ok = self._last_ok_t
         return False, frame, float(last_ok)
 
@@ -766,12 +705,12 @@ class LatestFrameCam:
         with self._lock:
             t = self._last_ok_t
         if t <= 0.0:
-            return max(0.0, time.time() - self._started_t)
-        return max(0.0, time.time() - t)
+            return max(0.0, time.perf_counter() - self._started_t)
+        return max(0.0, time.perf_counter() - t)
 
     def is_stale(self) -> bool:
         """True only after warmup, when grabs have stopped or frozen."""
-        now = time.time()
+        now = time.perf_counter()
         with self._lock:
             if self._frozen:
                 return True
@@ -815,7 +754,7 @@ class LatestFrameCam:
             self._last_thumb = None
             self._same_thumb_since = 0.0
             self._frozen = False
-            self._started_t = time.time()
+            self._started_t = time.perf_counter()
         if old is not None:
             try:
                 old.release()
@@ -831,7 +770,7 @@ class LatestFrameCam:
             self._last_thumb = None
             self._same_thumb_since = 0.0
             self._frozen = False
-            self._started_t = time.time()
+            self._started_t = time.perf_counter()
 
     def stats(self) -> str:
         age = self.age_s()
@@ -896,8 +835,9 @@ def open_one_camera(
     spec: int | str,
     width: int | None = None,
     height: int | None = None,
+    fps: float = 0.0,
 ) -> cv2.VideoCapture:
-    """Open a single capture node the same way as open_camera_pair."""
+    """Open one camera by number or device path."""
     w = DEFAULT_CAM_W if width is None else int(width)
     h_cap = DEFAULT_CAM_H if height is None else int(height)
     raw = str(spec).strip()
@@ -911,10 +851,10 @@ def open_one_camera(
                 cap.release()
                 cap = cv2.VideoCapture(idx, cv2.CAP_V4L2)
         else:
-            cap = cv2.VideoCapture(idx, cv2.CAP_V4L2)
-        if not cap.isOpened():
-            cap.release()
-            cap = cv2.VideoCapture(idx)
+            for _name, backend in _backends():
+                cap = cv2.VideoCapture(idx, backend)
+                if cap.isOpened():
+                    break
     else:
         _name, source, backend = resolve_camera_source(spec)
         cap = cv2.VideoCapture(source, backend)
@@ -923,8 +863,12 @@ def open_one_camera(
             cap.release()
         except Exception:
             pass
+        if mac_camera_access() != "ok":
+            raise RuntimeError(CAMERA_DENIED_HINT)
         raise RuntimeError(f"Could not open camera {spec!r}")
     configure_capture(cap, width=w, height=h_cap, fps=0.0)
+    if fps > 0:
+        _set_camera_fps(cap, fps)
     return cap
 
 
@@ -937,6 +881,11 @@ def load_saved_cameras() -> tuple[int, int] | None:
             data = json.loads(path.read_text())
         except (OSError, json.JSONDecodeError):
             continue
+        if data.get("left_uid") and data.get("right_uid"):
+            # Same USB sockets, whatever number they have today
+            now = {c["uid"]: c["index"] for c in named_cameras()}
+            li, ri = now.get(data["left_uid"]), now.get(data["right_uid"])
+            return None if li is None or ri is None else (li, ri)
         left = data.get("left_index", data.get("camera_left"))
         right = data.get("right_index", data.get("camera_right"))
         if left is None or right is None:
@@ -950,9 +899,12 @@ def load_saved_cameras() -> tuple[int, int] | None:
     return None
 
 
-def save_cameras(left: int, right: int) -> None:
+def save_cameras(left: int | str, right: int | str) -> None:
     CAMERAS_PATH.parent.mkdir(parents=True, exist_ok=True)
-    payload = {"left_index": int(left), "right_index": int(right)}
+    payload: dict = {"left_index": left, "right_index": right}
+    uids = {c["index"]: c["uid"] for c in named_cameras()}
+    if left in uids and right in uids:
+        payload.update(left_uid=uids[left], right_uid=uids[right])
     CAMERAS_PATH.write_text(json.dumps(payload, indent=2))
 
 
@@ -995,7 +947,20 @@ def resolve_camera_pair(
 
     saved = load_saved_cameras()
     print("Discovering cameras...")
-    found = list_cameras(max_index)
+    named = named_cameras()
+    if named:
+        # Names are enough: no need to switch on the laptop or phone camera
+        found = [(c["index"], c["name"]) for c in named if not c["extra"]]
+        picked = {i for i in (left, right, *(saved or ())) if i is not None}
+        if picked - {i for i, _ in found}:
+            found = [(c["index"], c["name"]) for c in named]  # chosen on purpose
+    else:
+        found = list_cameras(max_index)
+        # A laptop webcam rarely has the goal cameras' exact picture size
+        want = f"{DEFAULT_CAM_W}×{DEFAULT_CAM_H}"
+        match = [f for f in found if f[1] == want]
+        if saved is None and len(match) >= 2:
+            found = match
     if not found:
         raise RuntimeError(
             "No cameras found. Plug in both USB cams and retry, or pass --left/--right."
@@ -1023,7 +988,7 @@ def resolve_camera_pair(
 
     if len(live) < 2:
         raise RuntimeError(
-            f"Only found {len(live)} camera(s): {live}. Need two for stereo."
+            f"Only found one camera ({found[0][1]}). Plug in both USB cameras."
         )
     print(f"  Auto pair L={live[0]} R={live[1]}")
     return live[0], live[1]
@@ -1086,8 +1051,6 @@ def orient_frame(frame: np.ndarray, rotate_deg: int, flip_ud: bool = False) -> n
     """
     Apply sideways rotate (0/90/270), then optional upside-down 180°.
 
-    Default flip_ud=False keeps existing callers (from_pi_app, edge_capture,
-    event_pipeline) working without change.
     Sideways rotate only when CAMERAS_SIDEWAYS (matches rotate_label).
     Already-portrait frames (height >= width) skip the sideways rotate.
     """
@@ -1669,7 +1632,7 @@ def draw_goal_plane(
 ) -> None:
     """Draw posts, orange crossbar at Y=0, and grid. Optional 2D snap affine.
 
-    posts_only: bar + two posts only (fast path for WATCH / Pi).
+    posts_only: bar + two posts only (fast path for WATCH).
     compact: light grid. full: denser grid + optional labels.
     pin_uv / pin_post_x: far upright as bar→sky→VP ray through clicks.
     pin2_uv / pin2_post_x: near upright the same way (both posts when Align has both).
@@ -1799,11 +1762,12 @@ def stamp_plane_overlay(
             overlay, (frame.shape[1], frame.shape[0]),
             interpolation=cv2.INTER_NEAREST,
         )
+    if not soft:
+        drawn = cv2.bitwise_not(cv2.inRange(overlay, (0, 0, 0), (0, 0, 0)))
+        cv2.copyTo(overlay, drawn, frame)
+        return
     mask = overlay.any(axis=2)
     if not mask.any():
-        return
-    if not soft:
-        frame[mask] = overlay[mask]
         return
     # Mouth greens are muted (G clearly dominant, not neon yellow-post territory)
     g = overlay[:, :, 1].astype(np.int16)
@@ -2162,8 +2126,7 @@ def default_ball_model() -> str:
 
 def resolve_yolo_device(preferred: str | None = None) -> str:
     """
-    Pick inference device. Laptop --from-pi should land on CUDA/MPS;
-    Pi edge never loads YOLO. Explicit preferred wins over auto.
+    Pick inference device: CUDA / MPS when there is one. Explicit preferred wins.
     """
     want = (preferred if preferred is not None else YOLO_DEVICE) or "auto"
     want = str(want).strip().lower()
@@ -2202,24 +2165,16 @@ def load_ball_model(
         model.fuse()
     except Exception:
         pass
-    # Warm the chosen device once so first clip isn't a cold CUDA start
+    # Warm the device now so the first clip isn't slow. This first call also fixes
+    # the precision: half is faster on a GPU with the same boxes.
     try:
-        import torch
-
-        torch_dev = f"cuda:{dev}" if str(dev).isdigit() else dev
-        model.to(torch_dev)
-        if torch.cuda.is_available() and str(dev) not in ("cpu", "mps"):
-            # Dual-frame warmup matches live stereo predict shape
-            import numpy as np
-
-            blank = np.zeros((640, 640, 3), dtype=np.uint8)
+        gpu = str(dev) != "cpu"
+        blank = np.zeros((640, 640, 3), dtype=np.uint8)
+        for _ in range(2 if gpu else 1):
             model.predict(
-                [blank, blank],
-                imgsz=max(416, int(IMAGE_SIZE)),
-                device=dev,
-                verbose=False,
+                [blank] * (4 if gpu else 1), imgsz=max(416, int(IMAGE_SIZE)),
+                device=dev, half=gpu, verbose=False,
             )
-            torch.cuda.synchronize()
     except Exception:
         pass
     return model, ([SPORTS_BALL_CLASS] if is_coco else None)
@@ -2631,227 +2586,6 @@ def estimate_posts_from_clicks(
     return (baseline, left_x, right_x), note
 
 
-@dataclass
-class GoalPlaneFrame:
-    """
-    Rigid map from camera-world XYZ → Align goal-plane coordinates.
-
-    After Align, the yellow posts/mouth define the physical goal plane.
-    Ball XYZ are expressed here so Z=0 is that whole plane (posts + mouth),
-    X runs left→right along the mouth, Y is up in the plane.
-
-    baseline_m is always the config/tape mouth width (never from click span).
-    """
-
-    origin: np.ndarray
-    axes: np.ndarray  # 3×3, rows = unit X,Y,Z in world
-    baseline_m: float
-    note: str = ""
-
-    def to_local(self, xyz: np.ndarray | tuple[float, float, float]) -> np.ndarray:
-        p = np.asarray(xyz, dtype=np.float64).reshape(3)
-        return self.axes @ (p - self.origin)
-
-    def to_world(self, xyz_local: np.ndarray | tuple[float, float, float]) -> np.ndarray:
-        p = np.asarray(xyz_local, dtype=np.float64).reshape(3)
-        return self.origin + self.axes.T @ p
-
-
-def _project_onto_plane(
-    p: np.ndarray, origin: np.ndarray, normal: np.ndarray,
-) -> np.ndarray:
-    d = float(np.dot(p - origin, normal))
-    return p - d * normal
-
-
-def fit_goal_plane_from_clicks(
-    clicks: ClickState,
-    P1: np.ndarray,
-    P2: np.ndarray,
-    *,
-    pos_l: np.ndarray | None = None,
-    pos_r: np.ndarray | None = None,
-    baseline_fallback: float = 1.83,
-    max_reproj_px: float = 80.0,
-) -> tuple[GoalPlaneFrame | None, str]:
-    """
-    Build a Z=0 frame from Align far/near post stereo marks.
-
-    - Drop marks with bad reprojection (near-post stereo often blows up;
-      ~50–70px far marks still usable; ~140px near junk is not).
-    - Local X is *scaled* so posts land on ±baseline/2 (config/tape width).
-    - If near 3D is unusable, fall back to far-upright + config mouth width.
-    """
-    if not clicks.both_posts_ready():
-        return None, "Need far+near marks on both cameras"
-
-    baseline = float(baseline_fallback) if float(baseline_fallback) > 0.05 else 1.0
-    half = 0.5 * baseline
-
-    def _good_pair(
-        pt_l: tuple[int, int] | tuple[float, float],
-        pt_r: tuple[int, int] | tuple[float, float],
-    ) -> tuple[np.ndarray | None, float]:
-        xyz = triangulate_3d(P1, P2, pt_l, pt_r)
-        if xyz is None:
-            return None, 1e9
-        p = np.asarray(xyz, dtype=np.float64).reshape(3)
-        if not np.all(np.isfinite(p)):
-            return None, 1e9
-        el = reproj_err_px(P1, p, (float(pt_l[0]), float(pt_l[1])))
-        er = reproj_err_px(P2, p, (float(pt_r[0]), float(pt_r[1])))
-        err = 0.5 * (float(el) + float(er))
-        if err > float(max_reproj_px):
-            return None, err
-        return p, err
-
-    far_pts: list[np.ndarray] = []
-    near_pts: list[np.ndarray] = []
-    rejected: list[str] = []
-    for i in range(min(len(clicks.far_l), len(clicks.far_r), 2)):
-        p, err = _good_pair(clicks.far_l[i], clicks.far_r[i])
-        if p is None:
-            rejected.append(f"far{i}@{err:.0f}px")
-        else:
-            far_pts.append(p)
-    for i in range(min(len(clicks.near_l), len(clicks.near_r), 2)):
-        p, err = _good_pair(clicks.near_l[i], clicks.near_r[i])
-        if p is None:
-            rejected.append(f"near{i}@{err:.0f}px")
-            continue
-        # Near marks that triangulate metres away from the far upright are junk
-        if far_pts:
-            far_ref = np.mean(np.stack(far_pts, axis=0), axis=0)
-            if float(np.linalg.norm(p - far_ref)) > max(4.0, 3.0 * baseline):
-                rejected.append(f"near{i}@far")
-                continue
-        near_pts.append(p)
-
-    cam = None
-    if pos_l is not None and pos_r is not None:
-        cam = 0.5 * (
-            np.asarray(pos_l, dtype=np.float64).reshape(3)
-            + np.asarray(pos_r, dtype=np.float64).reshape(3)
-        )
-
-    def _orient_z(normal: np.ndarray, origin: np.ndarray) -> np.ndarray:
-        n = normal / max(float(np.linalg.norm(normal)), 1e-12)
-        if cam is not None:
-            if float(np.dot(cam - origin, n)) > 0.0:
-                n = -n
-        elif float(n[2]) > 0.0:
-            n = -n
-        return n
-
-    def _frame_from_axes(
-        origin: np.ndarray,
-        x_unit: np.ndarray,
-        y_unit: np.ndarray,
-        z_unit: np.ndarray,
-        *,
-        x_scale: float,
-        note: str,
-    ) -> GoalPlaneFrame:
-        # Scale X only: posts at ±half in local metres matching config baseline
-        axes = np.stack(
-            [x_unit * float(x_scale), y_unit, z_unit],
-            axis=0,
-        )
-        return GoalPlaneFrame(
-            origin=origin.astype(np.float64),
-            axes=axes.astype(np.float64),
-            baseline_m=baseline,
-            note=note,
-        )
-
-    # ── Preferred: good far + good near → mouth span, then rescale X ──
-    if len(far_pts) >= 1 and len(near_pts) >= 1:
-        pts = far_pts + near_pts
-        cloud = np.stack(pts, axis=0)
-        centroid = cloud.mean(axis=0)
-        _, _, vt = np.linalg.svd(cloud - centroid, full_matrices=False)
-        normal = vt[-1].astype(np.float64)
-        if float(np.linalg.norm(normal)) < 1e-9:
-            return None, "Post marks are degenerate (no plane)"
-        normal = _orient_z(normal, centroid)
-
-        far_m = _project_onto_plane(np.mean(np.stack(far_pts, axis=0), axis=0), centroid, normal)
-        near_m = _project_onto_plane(np.mean(np.stack(near_pts, axis=0), axis=0), centroid, normal)
-        origin = 0.5 * (far_m + near_m)
-
-        if float(far_m[0]) >= float(near_m[0]):
-            right_m, left_m = far_m, near_m
-        else:
-            right_m, left_m = near_m, far_m
-        x_axis = right_m - left_m
-        span = float(np.linalg.norm(x_axis))
-        if span < 0.05:
-            return None, f"Posts too close in 3D ({span:.3f}m) — cannot set mouth X"
-        x_unit = x_axis / span
-        z_unit = normal.copy()
-        y_unit = np.cross(z_unit, x_unit)
-        ylen = float(np.linalg.norm(y_unit))
-        if ylen < 1e-9:
-            return None, "Could not build plane up-axis"
-        y_unit = y_unit / ylen
-        x_unit = np.cross(y_unit, z_unit)
-        x_unit = x_unit / max(float(np.linalg.norm(x_unit)), 1e-12)
-
-        x_scale = baseline / span  # posts → ±half
-        rej = f" drop[{','.join(rejected)}]" if rejected else ""
-        note = (
-            f"Align plane Z=0  mouth {baseline:.3f}m (config)  "
-            f"stereo_span {span:.3f}m → X×{x_scale:.2f}  "
-            f"n={len(pts)}{rej}"
-        )
-        return _frame_from_axes(
-            origin, x_unit, y_unit, z_unit, x_scale=x_scale, note=note,
-        ), note
-
-    # ── Fallback: far upright only (near stereo unusable) ──
-    if len(far_pts) < 1:
-        why = ",".join(rejected) if rejected else "none"
-        return None, f"No usable post stereo (rejected {why})"
-
-    far_m = np.mean(np.stack(far_pts, axis=0), axis=0)
-    if len(far_pts) >= 2:
-        # clicks order: [0]=BOT [1]=TOP
-        y_vec = far_pts[1] - far_pts[0] if len(clicks.far_l) >= 2 else far_pts[-1] - far_pts[0]
-        # Prefer BOT→TOP along stored order when both survived filter
-        if len(far_pts) == 2:
-            y_vec = far_pts[1] - far_pts[0]
-        y_unit = y_vec / max(float(np.linalg.norm(y_vec)), 1e-12)
-    else:
-        y_unit = np.array([0.0, 1.0, 0.0], dtype=np.float64)
-
-    if cam is None:
-        z_guess = np.array([0.0, 0.0, 1.0], dtype=np.float64)
-    else:
-        look = far_m - cam
-        z_guess = look - float(np.dot(look, y_unit)) * y_unit
-        if float(np.linalg.norm(z_guess)) < 1e-9:
-            z_guess = np.array([0.0, 0.0, 1.0], dtype=np.float64)
-    z_unit = _orient_z(z_guess, far_m)
-    x_unit = np.cross(y_unit, z_unit)
-    if float(np.linalg.norm(x_unit)) < 1e-9:
-        return None, "Far-only plane: could not build mouth X"
-    x_unit = x_unit / float(np.linalg.norm(x_unit))
-    y_unit = np.cross(z_unit, x_unit)
-    y_unit = y_unit / max(float(np.linalg.norm(y_unit)), 1e-12)
-
-    # Place far post at ±half (world X sign); origin = mouth centre
-    far_sign = -1.0 if float(far_m[0]) <= 0.0 else 1.0
-    origin = far_m - far_sign * half * x_unit
-    rej = f" drop[{','.join(rejected)}]" if rejected else ""
-    note = (
-        f"Align plane Z=0  mouth {baseline:.3f}m (config)  "
-        f"far-only (near stereo bad)  X scaled to ±{half:.3f}m{rej}"
-    )
-    return _frame_from_axes(
-        origin, x_unit, y_unit, z_unit, x_scale=1.0, note=note,
-    ), note
-
-
 def overlay_snap_to_clicks(
     P: np.ndarray,
     pts: list[tuple[int, int]],
@@ -3241,7 +2975,8 @@ def save_plane(
             "aligned_from_clicks": True,
             "note": (
                 "Y > 0 is above the bar; Z > 0 is into the field; cameras at Z = −behind. "
-                "baseline_m is always tape/config; Align only sets overlay snaps."
+                "baseline_m is always tape/config. 3D uses the camera angles worked out "
+                "from these clicks (cam_angles.py), not the h/v/roll values above."
             ),
         },
         "clicks": clicks.to_dict(),
@@ -3522,13 +3257,11 @@ def main() -> int:
         post_r = np.array([baseline / 2.0, 0.0, 0.0])
 
         def build_projs():
-            P1 = make_proj_for_side(
-                "left", pos_l, h_left, v_angle, focal_px, img_w, img_h,
+            return stereo_projs(
+                clicks, pos_l=pos_l, pos_r=pos_r, nominal=(h_left, h_right, v_angle),
+                focal_l=focal_px, focal_r=focal_r,
+                wh_l=(img_w, img_h), wh_r=(img_w_r, img_h_r),
             )
-            P2 = make_proj_for_side(
-                "right", pos_r, h_right, v_angle, focal_r, img_w_r, img_h_r,
-            )
-            return P1, P2
 
         P1, P2 = build_projs()
 

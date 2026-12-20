@@ -14,7 +14,15 @@ import time
 import cv2
 import numpy as np
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QFont, QImage, QKeyEvent, QMouseEvent, QPixmap
+from PySide6.QtGui import (
+    QFont,
+    QImage,
+    QKeyEvent,
+    QKeySequence,
+    QMouseEvent,
+    QPixmap,
+    QShortcut,
+)
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -37,6 +45,8 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+
+from wreneye.ortho_widget import OrthoView
 
 # Replay speed presets shown in the Call window (label → multiplier)
 REPLAY_SPEEDS: tuple[tuple[str, float], ...] = (
@@ -509,6 +519,48 @@ class CamView(QLabel):
         self._last = None
 
 
+class _ReplayViews(QWidget):
+    """Video, with the drawing filling the width the video can't use."""
+
+    placed = Signal()
+    GAP = 8
+    MAX_VIDEO = 0.55
+
+    def __init__(self, video: QLabel, drawing: QWidget) -> None:
+        super().__init__()
+        self.video, self.drawing = video, drawing
+        self._aspect = 1.25
+        for w in (video, drawing):
+            w.setParent(self)
+        drawing.hide()
+        self.setMinimumHeight(360)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+
+    def set_aspect(self, aspect: float) -> None:
+        if abs(aspect - self._aspect) > 0.01:
+            self._aspect = aspect
+            self._place()
+
+    def show_drawing(self, on: bool) -> None:
+        if on == self.drawing.isHidden():
+            self.drawing.setVisible(on)
+            self._place()
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._place()
+
+    def _place(self) -> None:
+        w, h = self.width(), self.height()
+        if self.drawing.isHidden():
+            self.video.setGeometry(0, 0, w, h)
+        else:
+            vw = int(min(w * self.MAX_VIDEO, h * self._aspect))
+            self.video.setGeometry(0, 0, vw, h)
+            self.drawing.setGeometry(vw + self.GAP, 0, w - vw - self.GAP, h)
+        self.placed.emit()
+
+
 class CallPage(QWidget):
     """In-app Call / replay screen (stacked page — not a separate window)."""
 
@@ -526,6 +578,7 @@ class CallPage(QWidget):
         self._frame_n = 1
         self._playing = False
         self._speed = 1.0
+        self._replaying = False
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 12, 16, 12)
@@ -661,9 +714,27 @@ class CallPage(QWidget):
         row_btns.addWidget(self.btn_replay)
         controls_col.addLayout(row_btns)
 
-        layout.addWidget(self.title)
+        # On by default; the choice sticks from replay to replay
+        self.btn_drawing = QPushButton("Drawing")
+        self.btn_drawing.setObjectName("speedBtn")
+        self.btn_drawing.setCheckable(True)
+        self.btn_drawing.setChecked(True)
+        self.btn_drawing.setAutoDefault(False)
+        self.btn_drawing.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.btn_drawing.setToolTip("Show or hide the drawing (V)")
+        self.btn_drawing.toggled.connect(lambda _on: self._sync_view())
+        QShortcut(QKeySequence("V"), self, activated=self.btn_drawing.click)
+        row_title = QHBoxLayout()
+        row_title.setSpacing(6)
+        row_title.addWidget(self.title, 1)
+        row_title.addWidget(self.btn_drawing)
+
+        layout.addLayout(row_title)
         layout.addWidget(self.detail)
-        layout.addWidget(self.image, 1)
+        self.ortho = OrthoView()
+        self.views = _ReplayViews(self.image, self.ortho)
+        self.views.placed.connect(lambda: self.set_frame(self._last_bgr))
+        layout.addWidget(self.views, 1)
         layout.addWidget(self.metrics)
         layout.addWidget(self.controls)
 
@@ -675,6 +746,12 @@ class CallPage(QWidget):
         self.btn_close.clicked.connect(self._request_close)
         self.btn_replay.clicked.connect(lambda: self.key_pressed.emit(ord("i")))
         self.set_replay_transport_visible(False)
+
+    def _sync_view(self) -> None:
+        """The drawing only exists while replaying a shot that was tracked."""
+        ok = self._replaying and self.ortho.has_scene()
+        self.btn_drawing.setVisible(ok)
+        self.views.show_drawing(ok and self.btn_drawing.isChecked())
 
     def _request_close(self) -> None:
         """Leave Call — Enter / Esc / Close all return to live."""
@@ -719,6 +796,8 @@ class CallPage(QWidget):
             widgets.append(self._speed_label)
         for w in widgets:
             w.setVisible(vis)
+        self._replaying = vis
+        self._sync_view()
         self.btn_close.setVisible(True)
         if not self._checking:
             self.btn_replay.setVisible(not vis)
@@ -744,6 +823,7 @@ class CallPage(QWidget):
         self._frame_n = n
         self._playing = bool(playing)
         self._speed = float(speed)
+        self.ortho.set_frame(i)
 
         play_txt = "⏸" if self._playing else "▶"
         if self.btn_play.text() != play_txt:
@@ -807,11 +887,6 @@ class CallPage(QWidget):
         else:
             self.btn_close.setText("Close")
 
-    def resizeEvent(self, event) -> None:  # noqa: N802
-        super().resizeEvent(event)
-        if self._last_bgr is not None:
-            self.set_frame(self._last_bgr)
-
     def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802
         key = event.key()
         text = event.text()
@@ -860,6 +935,7 @@ class CallPage(QWidget):
         if bgr is None or bgr.size == 0:
             return
         self._last_bgr = bgr
+        self.views.set_aspect(bgr.shape[1] / bgr.shape[0])
         pm = _bgr_to_pixmap(bgr)
         target = self.image.size()
         if target.width() < 40 or target.height() < 40:
@@ -975,7 +1051,7 @@ class MainWindow(QMainWindow):
             lab.setObjectName("body")
             s_lay.addWidget(lab)
         s_lay.addStretch(1)
-        mode = QLabel(f"Mode  {info.get('mode_label', 'From Pi')}")
+        mode = QLabel(f"Mode  {info.get('mode_label', 'Local live')}")
         mode.setObjectName("muted")
         s_lay.addWidget(mode)
         cards.addWidget(session, 1)
@@ -1437,7 +1513,7 @@ class MainWindow(QMainWindow):
 
 class WreneyeShell:
     """
-    Qt dual-cam shell for live / from-pi.
+    Qt dual-cam shell.
 
         shell = WreneyeShell(1440, 900)
         shell.build(start_info={...})
@@ -1627,6 +1703,11 @@ class WreneyeShell:
         # Same window — switch stacked screen (no popup)
         self.show_call_page()
         self._sync()
+
+    def set_call_scene(self, scene: dict[str, Any] | None) -> None:
+        """Orthographic goal + ball for the replay about to open (None = hide)."""
+        if self.win is not None:
+            self.win.call.ortho.set_scene(scene)
 
     def set_call_metrics(self, text: str | None) -> None:
         """Update per-frame distance/coords above Call transport buttons."""

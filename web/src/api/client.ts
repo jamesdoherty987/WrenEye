@@ -1,4 +1,4 @@
-import type { AppErrorBody, DemoItem, EventItem, LogEntry, SessionState } from "../types";
+import type { AppErrorBody, CameraItem, DemoItem, EventItem, LogEntry, OrthoScene, SessionState } from "../types";
 
 export class ApiError extends Error {
   body: AppErrorBody;
@@ -26,17 +26,31 @@ export async function getState(): Promise<SessionState> {
   return parse(await fetch("/api/state"));
 }
 
+export async function getOrthoScene(): Promise<OrthoScene | null> {
+  const data = await parse<{ scene: OrthoScene | null }>(await fetch("/api/replay/ortho"));
+  return data.scene;
+}
+
 export async function getDemos(): Promise<DemoItem[]> {
   const data = await parse<{ demos: DemoItem[] }>(await fetch("/api/demos"));
   return data.demos;
 }
 
-export async function setSource(mode: string, demo?: string | null) {
+export async function getCameras(): Promise<CameraItem[]> {
+  const data = await parse<{ cameras: CameraItem[] }>(await fetch("/api/cameras"));
+  return data.cameras;
+}
+
+export async function setSource(
+  mode: string,
+  demo?: string | null,
+  cams?: { left: CameraItem["id"]; right: CameraItem["id"] },
+) {
   return parse(
     await fetch("/api/source", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ mode, demo: demo || null }),
+      body: JSON.stringify({ mode, demo: demo || null, ...cams }),
     }),
   );
 }

@@ -145,17 +145,6 @@ class LensStore:
 _STORE: LensStore | None = None
 
 
-def default_paths() -> list[Path]:
-    """Search order for lens_calib.json."""
-    return [
-        DEFAULT_CALIB_PATH,
-        Path(r"C:\WreneyeShare\lens_calib.json"),
-        Path(r"C:\WreneyeShare\exports\stereo\lens_calib.json"),
-        Path("/mnt/share/lens_calib.json"),
-        Path("/mnt/share/exports/stereo/lens_calib.json"),
-    ]
-
-
 def load_lens_calib(path: Path | str | None = None, *, reload: bool = False) -> LensStore:
     """Load calib once (cached). Missing file → empty store (datasheet fallback)."""
     global _STORE
@@ -166,7 +155,7 @@ def load_lens_calib(path: Path | str | None = None, *, reload: bool = False) -> 
     candidates: list[Path] = []
     if path is not None:
         candidates.append(Path(path))
-    candidates.extend(default_paths())
+    candidates.append(DEFAULT_CALIB_PATH)
 
     chosen: Path | None = None
     data: dict | None = None
@@ -435,14 +424,6 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     out = save_lens_calib(store, args.out)
-    # Also drop a copy on the Windows share if present (Pi laptop path)
-    share = Path(r"C:\WreneyeShare\lens_calib.json")
-    try:
-        if share.parent.is_dir():
-            save_lens_calib(store, share)
-            print(f"  Also wrote {share}")
-    except OSError:
-        pass
     print(f"\n  Saved → {out}")
     print(f"  {store.summary()}")
     print("  Restart Wreneye — Align / decide will undistort + use these focals.\n")

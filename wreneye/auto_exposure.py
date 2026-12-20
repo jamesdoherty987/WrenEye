@@ -76,21 +76,6 @@ def force_manual_exposure_mode(cap: cv2.VideoCapture) -> None:
     try_set(cap, cv2.CAP_PROP_AUTO_WB, 1)
 
 
-def prefer_camera_auto_exposure(cap: cv2.VideoCapture) -> str:
-    """
-    Prefer the camera's own auto-exposure (Pi dual USB NOIR).
-
-    Safer than aggressive software tone-map for ball contrast. V4L2 often uses
-    3 = auto; some UVC drivers use 0.75 / 1.0.
-    """
-    for value in (3.0, 0.75, 1.0):
-        if try_set(cap, cv2.CAP_PROP_AUTO_EXPOSURE, value):
-            try_set(cap, cv2.CAP_PROP_AUTO_WB, 1)
-            return f"camera AE on (mode={value:g})"
-    try_set(cap, cv2.CAP_PROP_AUTO_WB, 1)
-    return "camera AE unchanged"
-
-
 # Outdoor LIVE/decide target — keep sky from clipping so the ball stays visible
 SKY_TARGET_BRIGHT = 95.0
 SKY_BRIGHT_MAX = 125.0
@@ -102,8 +87,7 @@ def prefer_short_shutter(cap: cv2.VideoCapture, *, label: str = "cam") -> str:
     """
     One-shot outdoor bias: short shutter + pull gain down if the sky is blown.
 
-    Called at cam open (and on reopen). Keeps LIVE FPS by not running every
-    frame — pair with adapt_exposure_for_sky() for slow sun changes.
+    Called at cam open (and on reopen).
     """
     force_manual_exposure_mode(cap)
     # Prefer shorter first outdoors. Linux UVC often uses absolute; Win = log.
@@ -164,124 +148,6 @@ def prefer_short_shutter(cap: cv2.VideoCapture, *, label: str = "cam") -> str:
     return (
         f"{label}: outdoor shutter ({exp_s} gain→{new_gain:.0f} "
         f"bright≈{bright:.0f}){note}"
-    )
-
-
-class SkySoftwareGain:
-    """
-    Per-camera software gain so displayed brightness ≈ shared target.
-
-    Always drives bright×scale → target (not sticky boost). Pair with
-    balance_stereo_software_gains() so L and R match each other.
-    """
-
-    def __init__(self, *, label: str = "cam") -> None:
-        self.label = label
-        self.scale = 1.0
-
-    def set_toward_target(
-        self, bright: float, *, target: float = SKY_TARGET_BRIGHT
-    ) -> str | None:
-        if bright < 1.0:
-            return None
-        old = self.scale
-        want = float(np.clip(target / bright, 0.22, 3.5))
-        # Snap hard on first correction; otherwise ease so LIVE doesn't flicker
-        if abs(old - 1.0) < 0.05 and abs(want - 1.0) > 0.12:
-            self.scale = want
-        else:
-            self.scale = float(np.clip(0.35 * old + 0.65 * want, 0.22, 3.5))
-        if abs(self.scale - old) < 0.03:
-            return None
-        tag = "brighten" if self.scale > 1.02 else "darken"
-        return (
-            f"{self.label}: software {tag} ×{self.scale:.2f} "
-            f"(roi≈{bright:.0f}→{bright * self.scale:.0f})"
-        )
-
-    def update_from_brightness(self, bright: float) -> str | None:
-        return self.set_toward_target(bright, target=SKY_TARGET_BRIGHT)
-
-    def update_from_frame(self, frame: np.ndarray | None) -> str | None:
-        if frame is None or not getattr(frame, "size", 0):
-            return None
-        return self.update_from_brightness(frame_brightness(frame))
-
-    def apply(self, frame: np.ndarray | None) -> np.ndarray | None:
-        if frame is None:
-            return None
-        if 0.97 <= self.scale <= 1.03:
-            return frame
-        # In-place-safe copy for shared buffers from the cam reader
-        return cv2.convertScaleAbs(frame, alpha=float(self.scale), beta=0)
-
-
-def balance_stereo_software_gains(
-    gain_l: SkySoftwareGain,
-    gain_r: SkySoftwareGain,
-    bright_l: float,
-    bright_r: float,
-    *,
-    target: float | None = None,
-) -> list[str]:
-    """
-    Drive L and R to the same displayed brightness.
-
-    Sensors/lenses differ, so hardware AE alone won't match — software scale
-    equalizes both eyes to one target (shared mid / SKY_TARGET).
-    """
-    msgs: list[str] = []
-    vals = [b for b in (bright_l, bright_r) if b >= 0.0]
-    if not vals:
-        return msgs
-    if target is None:
-        # Prefer shared mid of the two raw ROIs, clamped to outdoor band
-        mid = float(sum(vals) / len(vals))
-        target = float(np.clip(mid, 70.0, SKY_TARGET_BRIGHT))
-        # If one eye is fine and the other is way off, lock to the good eye
-        if bright_l >= 70.0 and 0.0 <= bright_r < bright_l - 20.0:
-            target = float(np.clip(bright_l, 70.0, SKY_TARGET_BRIGHT))
-        elif bright_r >= 70.0 and 0.0 <= bright_l < bright_r - 20.0:
-            target = float(np.clip(bright_r, 70.0, SKY_TARGET_BRIGHT))
-    for bright, gain in ((bright_l, gain_l), (bright_r, gain_r)):
-        if bright < 0.0:
-            continue
-        msg = gain.set_toward_target(bright, target=target)
-        if msg:
-            msgs.append(msg)
-    return msgs
-
-
-def match_exposure_from_ref(
-    dark_cap: cv2.VideoCapture,
-    ref_cap: cv2.VideoCapture,
-    *,
-    label: str = "cam",
-) -> str | None:
-    """
-    Mild hardware nudge on a dim eye. Software balance does the real matching —
-    never copy a short shutter from the bright eye (that would darken R further).
-    """
-    dark_exp = try_get(dark_cap, cv2.CAP_PROP_EXPOSURE, 0.0)
-    dark_gain = try_get(dark_cap, cv2.CAP_PROP_GAIN, 0.0)
-    force_manual_exposure_mode(dark_cap)
-
-    # Absolute UVC (Linux): larger exp = brighter. Small step only.
-    if dark_exp > 1.0:
-        want_exp = min(800.0, dark_exp * 1.2 + 20.0)
-    else:
-        want_exp = min(MAX_EXPOSURE, dark_exp + 1.0)
-
-    want_gain = float(np.clip(dark_gain + 6.0, GAIN_MIN, GAIN_MAX))
-    if abs(want_exp - dark_exp) < 1.0 and abs(want_gain - dark_gain) < 1.0:
-        return None
-
-    try_set(dark_cap, cv2.CAP_PROP_EXPOSURE, float(want_exp))
-    try_set(dark_cap, cv2.CAP_PROP_GAIN, want_gain)
-    time.sleep(0.05)
-    return (
-        f"{label}: hw nudge dim eye "
-        f"(exp {dark_exp:g}→{want_exp:g} gain {dark_gain:.0f}→{want_gain:.0f})"
     )
 
 
@@ -363,73 +229,6 @@ def _brighten_sky(
         if cur_gain >= GAIN_MAX - 0.5 and cur_exp >= 750.0:
             break
     return cur_bright, cur_exp, cur_gain
-
-
-def adapt_exposure_for_sky(
-    cap: cv2.VideoCapture,
-    frame: np.ndarray | None,
-    *,
-    label: str = "cam",
-) -> str | None:
-    """
-    Lightweight LIVE nudge when the sky ROI is blown out or too dark.
-
-    Returns a short status string when it changes something, else None.
-    """
-    if frame is None or not getattr(frame, "size", 0):
-        return None
-    bright = frame_brightness(frame)
-    if SKY_DARK_MIN <= bright <= SKY_BRIGHT_MAX:
-        return None
-
-    force_manual_exposure_mode(cap)
-    exp = try_get(cap, cv2.CAP_PROP_EXPOSURE, DEFAULT_EXPOSURE)
-    gain = try_get(cap, cv2.CAP_PROP_GAIN, 0.0)
-
-    if bright > SKY_BRIGHT_MAX:
-        new_bright, new_exp, new_gain = _darken_sky(cap, bright, exp, gain, steps=2)
-        # At hw floor the numbers barely move — stay quiet (software darken handles it)
-        if abs(new_bright - bright) < 3.0 and abs(new_gain - gain) < 0.5:
-            return None
-        return (
-            f"{label}: sky bright {bright:.0f}→{new_bright:.0f} "
-            f"(exp={new_exp:g} gain={new_gain:.0f})"
-        )
-
-    # Too dark — lengthen shutter and/or bump gain (app's job, not the user's)
-    new_bright, new_exp, new_gain = _brighten_sky(cap, bright, exp, gain, steps=2)
-    if abs(new_bright - bright) < 2.0 and abs(new_gain - gain) < 0.5:
-        return None
-    return (
-        f"{label}: sky dark {bright:.0f}→{new_bright:.0f} "
-        f"(exp={new_exp:g} gain={new_gain:.0f})"
-    )
-
-
-def nudge_if_too_dark(
-    cap: cv2.VideoCapture,
-    *,
-    label: str = "cam",
-    target_min: float = 55.0,
-) -> str:
-    """
-    If the first frames are very dark, bump gain one step (still leave AE on).
-
-    Does not apply software tone-map — that crushed ball contrast for YOLO.
-    """
-    ok, frame = read_frame(cap, retries=6)
-    if not ok or frame is None:
-        return f"{label}: no frame for brightness check"
-    bright = frame_brightness(frame)
-    if bright >= target_min:
-        return f"{label}: brightness OK ({bright:.0f})"
-    gain = try_get(cap, cv2.CAP_PROP_GAIN, 0.0)
-    new_gain = float(np.clip(gain + 8.0, GAIN_MIN, GAIN_MAX))
-    try_set(cap, cv2.CAP_PROP_GAIN, new_gain)
-    time.sleep(0.05)
-    ok2, frame2 = read_frame(cap, retries=4)
-    bright2 = frame_brightness(frame2) if ok2 and frame2 is not None else bright
-    return f"{label}: dark ({bright:.0f}) → gain {gain:.0f}→{new_gain:.0f} now {bright2:.0f}"
 
 
 def frame_brightness(

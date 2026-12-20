@@ -180,20 +180,29 @@ def make_proj_matrix(
     if K is not None:
         K_use = np.asarray(K, dtype=np.float64).reshape(3, 3)
     else:
-        # Intrinsics: fx from image-HFOV, fy from image-VFOV (sideways mount)
-        fx_spec, fy_spec = cfg.focal_axes(img_w, img_h)
-        # Scale both axes by calibrated focal / spec fx (single C-key scalar)
-        scale = (focal_px / fx_spec) if fx_spec > 1e-6 else 1.0
-        fx = fx_spec * scale
-        fy = fy_spec * scale
-        cx, cy = img_w / 2.0, img_h / 2.0
-        K_use = np.array(
-            [[fx, 0.0, cx], [0.0, fy, cy], [0.0, 0.0, 1.0]],
-            dtype=np.float64,
-        )
+        K_use = _datasheet_K(focal_px, img_w, img_h)
 
     Rt = np.hstack([R_w2c, t.reshape(3, 1)])
     return K_use @ Rt
+
+
+def _datasheet_K(focal_px: float, img_w: int, img_h: int) -> np.ndarray:
+    # fx from image-HFOV, fy from image-VFOV (sideways mount)
+    fx_spec, fy_spec = cfg.focal_axes(img_w, img_h)
+    # Scale both axes by calibrated focal / spec fx (single C-key scalar)
+    scale = (focal_px / fx_spec) if fx_spec > 1e-6 else 1.0
+    return np.array(
+        [[fx_spec * scale, 0.0, img_w / 2.0], [0.0, fy_spec * scale, img_h / 2.0], [0.0, 0.0, 1.0]],
+        dtype=np.float64,
+    )
+
+
+def intrinsics_for_side(side: str, focal_px: float, img_w: int, img_h: int) -> np.ndarray:
+    """Calibrated K when lens_calib.json has this side, else datasheet."""
+    from wreneye.lens_calib import load_lens_calib
+
+    K = load_lens_calib().K_for(side, img_w, img_h)
+    return _datasheet_K(focal_px, img_w, img_h) if K is None else K
 
 
 def make_proj_for_side(
@@ -207,9 +216,7 @@ def make_proj_for_side(
     roll_deg: float = 0.0,
 ) -> np.ndarray:
     """Like make_proj_matrix, but pulls checkerboard K for L/R when available."""
-    from wreneye.lens_calib import load_lens_calib
-
-    K = load_lens_calib().K_for(side, img_w, img_h)
+    K = intrinsics_for_side(side, focal_px, img_w, img_h)
     return make_proj_matrix(
         cam_pos_world, h_deg, v_deg, focal_px, img_w, img_h, roll_deg, K=K,
     )

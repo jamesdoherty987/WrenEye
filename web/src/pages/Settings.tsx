@@ -36,7 +36,6 @@ const SECTIONS: { title: string; fields: Field[] }[] = [
 export function SettingsPage({ onToast }: { onToast: (t: Omit<Toast, "id">) => void }) {
   const [values, setValues] = useState<Record<string, unknown>>({});
   const [editable, setEditable] = useState<string[]>([]);
-  const [extra, setExtra] = useState<Record<string, unknown>>({});
   const [sessionActive, setSessionActive] = useState(false);
   const [busy, setBusy] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
@@ -47,12 +46,6 @@ export function SettingsPage({ onToast }: { onToast: (t: Omit<Toast, "id">) => v
         setValues(data.settings);
         setEditable(data.editable);
         setSessionActive(data.session_active);
-        setExtra({
-          preview_host: data.settings.preview_host,
-          preview_port: data.settings.preview_port,
-          motion_diff_threshold: data.settings.motion_diff_threshold,
-          plane_cross_m: data.settings.plane_cross_m,
-        });
       })
       .catch((e) => {
         if (e instanceof ApiError) {
@@ -144,21 +137,6 @@ export function SettingsPage({ onToast }: { onToast: (t: Omit<Toast, "id">) => v
           </div>
         </section>
       ))}
-
-      <section className="panel p-4">
-        <h2 className="font-display text-lg font-semibold">Network</h2>
-        <p className="text-sm text-mist-300">Shown for reference. Edit wreneye.toml to change Pi preview settings.</p>
-        <div className="mt-3 grid gap-3 sm:grid-cols-2">
-          <div>
-            <div className="label">preview_host</div>
-            <div className="field opacity-70">{String(extra.preview_host || "—")}</div>
-          </div>
-          <div>
-            <div className="label">preview_port</div>
-            <div className="field opacity-70">{String(extra.preview_port || "—")}</div>
-          </div>
-        </div>
-      </section>
 
       <div className="flex gap-2">
         <button className="btn-primary" disabled={busy} onClick={() => void save()}>

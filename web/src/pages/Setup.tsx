@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
-import { ApiError, getSettings, postAction, putSettings, setSource } from "../api/client";
+import { ApiError, getCameras, getSettings, postAction, putSettings, setSource } from "../api/client";
 import { CamPanel } from "../components/CamPanel";
 import { TooltipButton } from "../components/TooltipButton";
-import type { SessionState, Toast } from "../types";
+import type { CameraItem, SessionState, Toast } from "../types";
 
 const STEPS = [
   { id: "welcome", title: "Welcome" },
@@ -40,6 +40,73 @@ function StepNav({
         onClick={onNext}
       >
         {nextLabel}
+      </button>
+    </div>
+  );
+}
+
+/** Which plugged-in camera is left and which is right. Picking the other side's swaps them. */
+function CameraPicker({
+  current,
+  disabled,
+  onPick,
+}: {
+  current: NonNullable<SessionState["cameras"]>;
+  disabled: boolean;
+  onPick: (left: CameraItem["id"], right: CameraItem["id"]) => void;
+}) {
+  const [cams, setCams] = useState<CameraItem[]>([]);
+  const [left, right] = current;
+
+  useEffect(() => {
+    void getCameras()
+      .then(setCams)
+      .catch(() => undefined);
+  }, [left, right]);
+
+  const options = [...cams];
+  for (const id of current) {
+    if (!options.some((c) => c.id === id)) options.push({ id, name: `Camera ${id}` });
+  }
+  // Two of the same model look identical in a list, so number them
+  const label = (c: CameraItem) =>
+    options.filter((o) => o.name === c.name).length > 1
+      ? `${c.name} (${options.filter((o) => o.name === c.name).indexOf(c) + 1})`
+      : c.name;
+
+  const choose = (side: "left" | "right", value: string) => {
+    const id = options.find((c) => String(c.id) === value)?.id;
+    if (id === undefined) return;
+    if (side === "left") onPick(id, id === right ? left : right);
+    else onPick(id === left ? right : left, id);
+  };
+
+  return (
+    <div className="mt-4 grid items-end gap-2 sm:grid-cols-[1fr_auto_1fr]">
+      {(["left", "right"] as const).map((side) => (
+        <label key={side} className={side === "right" ? "sm:order-3" : ""}>
+          <span className="label">{side === "left" ? "Left camera" : "Right camera"}</span>
+          <select
+            className="field min-h-10"
+            disabled={disabled}
+            value={String(side === "left" ? left : right)}
+            onChange={(e) => choose(side, e.target.value)}
+          >
+            {options.map((c) => (
+              <option key={String(c.id)} value={String(c.id)}>
+                {label(c)}
+              </option>
+            ))}
+          </select>
+        </label>
+      ))}
+      <button
+        type="button"
+        className="btn-secondary min-h-10 sm:order-2"
+        disabled={disabled}
+        onClick={() => onPick(right, left)}
+      >
+        Swap
       </button>
     </div>
   );
@@ -200,7 +267,8 @@ export function SetupPage({
         <div className="panel p-6">
           <h1 className="font-display text-2xl font-semibold">Turn on the cameras</h1>
           <p className="mt-2 text-sm text-mist-300">
-            Plug both USB cameras in, then press the big button. You should see two live pictures.
+            Plug both USB cameras into this computer, then press the big button. You should see two
+            live pictures.
           </p>
           <div className="mt-5 flex flex-wrap gap-2">
             <TooltipButton
@@ -237,6 +305,15 @@ export function SetupPage({
               {state?.source_message || "Waiting for cameras…"}
             </p>
           )}
+          {state?.cameras ? (
+            <CameraPicker
+              current={state.cameras}
+              disabled={busy || !!state.switching}
+              onPick={(left, right) =>
+                run(() => setSource("local", null, { left, right }), "Cameras changed")
+              }
+            />
+          ) : null}
           <div className="mt-4 grid gap-2 sm:grid-cols-2">
             <CamPanel label="LEFT" src={leftSrc} emptyText="No picture yet" />
             <CamPanel label="RIGHT" src={rightSrc} emptyText="No picture yet" />
@@ -254,7 +331,8 @@ export function SetupPage({
         <div className="panel p-6">
           <h1 className="font-display text-2xl font-semibold">Does the picture look right?</h1>
           <p className="mt-2 text-sm text-mist-300">
-            LEFT should be the left-hand camera, RIGHT the right-hand one. Sky or the top of the
+            Standing behind the goal, wave a hand in front of the left-hand camera: it should show under LEFT. If not, go back
+            and press <strong>Swap</strong>. Sky or the top of the
             posts should be toward the top of each picture. Press <strong>Fix left</strong> or{" "}
             <strong>Fix right</strong> until it looks right.
           </p>

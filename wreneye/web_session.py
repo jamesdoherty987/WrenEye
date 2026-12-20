@@ -1,16 +1,17 @@
 """
 In-process session manager for the React UI.
 
-Owns cameras / demo VideoCaptures / optional Pi preview. Source switches
+Owns the USB cameras / demo VideoCaptures. Source switches
 always go through stop() → open(). Broadcasts JPEG frames + state over WS.
 """
 
 from __future__ import annotations
 
-import json
+import queue
 import threading
 import time
-from dataclasses import dataclass, field
+from collections.abc import Sequence
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable
 
@@ -21,13 +22,18 @@ from wreneye import cam_orient
 from wreneye import stereo_plane_calib as plane
 from wreneye.demo_clip import get_demo, list_demos
 from wreneye.event_pipeline import (
+    TUNED_FPS,
     EventCall,
     EventResult,
     save_event,
     save_kept_recording,
 )
+from wreneye.lens_calib import load_lens_calib, undistort_pair
+from wreneye.local_cams import CameraPair, Clip
+from wreneye.ortho_view import build_scene
 from wreneye.settings import get_settings
 from wreneye import ui as ui_helpers
+from wreneye.app_common import should_open_instant_replay
 from wreneye.web_errors import (
     KEEP_NO_FRAMES,
     SOURCE_BUSY,
@@ -35,24 +41,50 @@ from wreneye.web_errors import (
     align_wrong_side,
     cam_open_failed,
     demo_missing,
-    pi_offline,
 )
 from wreneye.web_log import LOG
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 EXPORTS = PROJECT_ROOT / "exports" / "stereo"
+# Recorded clips held while another is checked or on screen (~0.5 GB each)
+MAX_WAITING_CLIPS = 2
+LIVE_VIEW_GAP_S = 0.055
+# Replays from the cameras keep this much either side of the ball
+REPLAY_PAD_S = 1.0
 
 
-def _open_capture(src: int | str) -> cv2.VideoCapture:
-    if isinstance(src, int) or (isinstance(src, str) and src.isdigit()):
-        idx = int(src)
-        if hasattr(cv2, "CAP_DSHOW"):
-            cap = cv2.VideoCapture(idx, cv2.CAP_DSHOW)
-        else:
-            cap = cv2.VideoCapture(idx)
-    else:
-        cap = cv2.VideoCapture(str(src))
-    return cap
+class _UprightFrames(Sequence):
+    """
+    A recorded clip as upright, straightened colour pictures, made on request.
+    Holding them all ready would take over 2 GB for a few seconds at 60 fps.
+    """
+
+    def __init__(self, raws: list[np.ndarray], side: str, orient) -> None:
+        self._raws, self._side, self._orient = raws, side, orient
+        self._lens = load_lens_calib()
+
+    def __len__(self) -> int:
+        return len(self._raws)
+
+    def __getitem__(self, i):
+        if isinstance(i, slice):
+            part = _UprightFrames(self._raws[i], self._side, self._orient)
+            return part
+        raw = self._raws[i]
+        if raw.ndim == 2:
+            raw = cv2.cvtColor(raw, cv2.COLOR_GRAY2BGR)
+        return self._lens.undistort(
+            cam_orient.orient_side(raw, self._side, self._orient), self._side,
+        )
+
+
+def _around_the_ball(dets: list, fps: float) -> slice:
+    """The part of a clip worth replaying; all of it if the ball was never seen."""
+    seen = [i for i, fd in enumerate(dets) if fd.det_l is not None or fd.det_r is not None]
+    if not seen:
+        return slice(0, len(dets))
+    pad = round(REPLAY_PAD_S * fps)
+    return slice(max(0, seen[0] - pad), seen[-1] + pad + 1)
 
 
 def _jpeg(frame: np.ndarray, quality: int = 75) -> bytes:
@@ -118,6 +150,7 @@ class CallState:
     note: str = ""
     confidence: float = 0.0
     confidence_note: str = ""
+    ortho_id: int = 0  # bumps per replay; UI fetches the scene once per id
 
 
 class WebSession:
@@ -126,7 +159,7 @@ class WebSession:
         self._switch_lock = threading.Lock()
         self._switching = False
 
-        self.mode: str = "demo"  # local | pi | demo
+        self.mode: str = "demo"  # local | demo
         self.demo_name: str | None = None
         self.phase: str = "idle"  # idle | watching | align | armed | deciding | replay
         self.source_ready: bool = False
@@ -140,6 +173,7 @@ class WebSession:
         self._cap_l: cv2.VideoCapture | None = None
         self._cap_r: cv2.VideoCapture | None = None
         self._frame_l: np.ndarray | None = None
+        self._raw_pair: tuple[np.ndarray, np.ndarray] | None = None
         self._frame_r: np.ndarray | None = None
         self._jpeg_l: bytes = b""
         self._jpeg_r: bytes = b""
@@ -151,6 +185,8 @@ class WebSession:
 
         self.call = CallState()
         self._last_event: EventResult | None = None
+        self._ortho_scene: dict[str, Any] | None = None
+        self._ortho_id = 0
         self._replay_frames_l: list[np.ndarray] = []
         self._replay_frames_r: list[np.ndarray] = []
         self._replay_stop = threading.Event()
@@ -160,13 +196,22 @@ class WebSession:
         self._decide_thread: threading.Thread | None = None
         self._replay_accum = 0.0
         self._last_frame_push = 0.0
+        self._last_live_tick = 0.0
         self._capture_paused = False
         self._live_post_ov: dict[str, Any] = {"key": None, "l": None, "r": None}
 
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
         self._listeners: list[Callable[[dict], None]] = []
-        self._pi_client = None
+        self._cams: CameraPair | None = None
+        self._cams_seq = -1
+        self._cam_list: list[dict[str, Any]] = []
+        self._watch_id = 0  # changes when watching starts or stops; old clips are dropped
+        self._clips: queue.Queue[tuple[int, Clip]] = queue.Queue(maxsize=MAX_WAITING_CLIPS)
+        self._checking = False  # a recorded clip is being looked at
+        self._shot_waiting = False  # decided, waiting for the open call to be closed
+        self._model = None
+        self._model_lock = threading.Lock()
 
         self._start_loop()
 
@@ -201,6 +246,8 @@ class WebSession:
                 "fps": round(self.fps, 1),
                 "ae_on": self.ae_on,
                 "detect_armed": self.detect_armed,
+                "watch_status": self._watch_status(),
+                "cameras": list(self._cams.specs) if self._cams is not None else None,
                 "orient": self._orient.label(),
                 "orient_left": self._orient.left.label(),
                 "orient_right": self._orient.right.label(),
@@ -225,10 +272,25 @@ class WebSession:
                     "note": self.call.note,
                     "confidence": round(float(self.call.confidence or 0.0), 0),
                     "confidence_note": self.call.confidence_note or "",
+                    "ortho_id": self.call.ortho_id,
                 },
                 "board_detect": self._board_detect,
                 "has_frames": self._frame_l is not None and self._frame_r is not None,
             }
+
+    def _watch_status(self) -> str:
+        if self._cams is None:
+            return ""
+        if self._shot_waiting and self.phase == "replay":
+            return "Another shot is ready. Close this one to see it."
+        status = self._cams.status()
+        if self._checking and self.phase == "armed" and status.startswith("Watching"):
+            return "Checking that clip, still watching"
+        return status
+
+    def ortho_scene(self) -> dict[str, Any] | None:
+        with self._lock:
+            return self._ortho_scene
 
     def subscribe(self, fn: Callable[[dict], None]) -> Callable[[], None]:
         with self._lock:
@@ -258,10 +320,15 @@ class WebSession:
             return self._jpeg_l, self._jpeg_r
 
     # —— source switching ——
-    def set_source(self, mode: str, demo: str | None = None) -> dict[str, Any]:
+    def set_source(
+        self,
+        mode: str,
+        demo: str | None = None,
+        cameras: tuple[int | str, int | str] | None = None,
+    ) -> dict[str, Any]:
         mode = (mode or "").strip().lower()
-        if mode not in ("local", "pi", "demo"):
-            raise ValueError("mode must be local, pi, or demo")
+        if mode not in ("local", "demo"):
+            raise ValueError("mode must be local or demo")
         if not self._switch_lock.acquire(blocking=False):
             raise SOURCE_BUSY
         try:
@@ -275,16 +342,14 @@ class WebSession:
                 self.phase = "idle"
                 self.detect_armed = False
                 self.source_ready = False
-                self.source_message = f"Opening {mode}…"
+                self.source_message = "Opening cameras…" if mode == "local" else "Opening demo…"
                 self._clear_call_locked()
             self._push_state()
 
             if mode == "demo":
                 self._open_demo(demo)
-            elif mode == "local":
-                self._open_local()
             else:
-                self._open_pi()
+                self._open_local(cameras)
 
             with self._lock:
                 self.source_ready = True
@@ -309,10 +374,7 @@ class WebSession:
     def _ready_message(self) -> str:
         if self.mode == "demo":
             return f"Demo ready - {self.demo_name or 'first clip'}"
-        if self.mode == "pi":
-            s = get_settings()
-            return f"Pi LIVE — {s.preview_host or 'auto'}:{s.preview_port}"
-        return "Local cameras ready"
+        return "Cameras ready"
 
     def _stop_captures(self) -> None:
         self._replay_stop.set()
@@ -321,9 +383,11 @@ class WebSession:
         with self._lock:
             caps = (self._cap_l, self._cap_r)
             self._cap_l = self._cap_r = None
-            pi = self._pi_client
-            self._pi_client = None
-            self._frame_l = self._frame_r = None
+            cams = self._cams
+            self._cams = None
+            self._cams_seq = -1
+            self._watch_id += 1
+            self._frame_l = self._frame_r = self._raw_pair = None
             self._jpeg_l = self._jpeg_r = b""
         for cap in caps:
             if cap is not None:
@@ -331,18 +395,15 @@ class WebSession:
                     cap.release()
                 except Exception:  # noqa: BLE001
                     pass
-        if pi is not None:
-            try:
-                pi.stop()
-            except Exception:  # noqa: BLE001
-                pass
+        if cams is not None:
+            cams.close()
 
     def _open_demo(self, name: str | None) -> None:
         demo = get_demo(name)
         if demo is None:
             raise demo_missing(name or "")
-        cap_l = _open_capture(str(demo.left))
-        cap_r = _open_capture(str(demo.right))
+        cap_l = cv2.VideoCapture(str(demo.left))
+        cap_r = cv2.VideoCapture(str(demo.right))
         if not cap_l.isOpened() or not cap_r.isOpened():
             cap_l.release()
             cap_r.release()
@@ -359,62 +420,33 @@ class WebSession:
         self._capture_paused = False
         LOG.info(f"Opened demo {demo.label()}")
 
-    def _open_local(self) -> None:
-        s = get_settings()
-        # Try common indices 0/1 then 0/2
-        pairs = [(0, 1), (0, 2), (1, 2)]
-        last_err = ""
-        for a, b in pairs:
-            cap_l = _open_capture(a)
-            cap_r = _open_capture(b)
-            ok_l = cap_l.isOpened()
-            ok_r = cap_r.isOpened()
-            if ok_l and ok_r:
-                for cap in (cap_l, cap_r):
-                    cap.set(cv2.CAP_PROP_FRAME_WIDTH, s.capture_width)
-                    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, s.capture_height)
-                self._cap_l, self._cap_r = cap_l, cap_r
-                self._orient = cam_orient.load_cam_orient(reload=True)
-                self._capture_paused = False
-                LOG.info(f"Opened local cameras {a}/{b}")
-                return
-            last_err = f"indices {a}/{b} open L={ok_l} R={ok_r}"
-            cap_l.release()
-            cap_r.release()
-        raise cam_open_failed("local", last_err)
+    def _open_local(self, cameras: tuple[int | str, int | str] | None = None) -> None:
+        try:
+            left, right = plane.resolve_camera_pair(*(cameras or (None, None)))
+            cams = CameraPair(
+                left, right, get_settings(),
+                on_clip=self._on_clip, on_status=self._push_state,
+            )
+        except RuntimeError as exc:
+            raise cam_open_failed(str(exc)) from exc
+        plane.save_cameras(left, right)
+        self._cams = cams
+        self._orient = cam_orient.load_cam_orient(reload=True)
+        self._capture_paused = False
+        LOG.info(f"Opened cameras: left {left}, right {right}")
 
-    def _open_pi(self) -> None:
-        s = get_settings()
-        host = (s.preview_host or "").strip()
-        if not host:
-            raise pi_offline("(set preview_host in Settings)")
-        try:
-            from wreneye.preview_stream import PreviewClient
-        except Exception as exc:  # noqa: BLE001
-            raise pi_offline(host) from exc
-        try:
-            client = PreviewClient(host, int(s.preview_port))
-            client.start()
-            # Wait briefly for first frame
-            deadline = time.time() + 3.0
-            got = False
-            while time.time() < deadline:
-                pair = client.latest()
-                if pair is not None:
-                    got = True
-                    break
-                time.sleep(0.05)
-            if not got:
-                client.close()
-                raise pi_offline(host)
-            self._pi_client = client
-            self._orient = cam_orient.load_cam_orient(reload=True)
-            self._capture_paused = False
-            LOG.info(f"Connected Pi preview {host}:{s.preview_port}")
-        except Exception as exc:
-            if hasattr(exc, "code"):
-                raise
-            raise pi_offline(host) from exc
+    def list_cameras(self) -> list[dict[str, Any]]:
+        """Cameras the operator can pick from: [{id, name}]."""
+        named = plane.named_cameras()
+        if named:
+            return [{"id": c["index"], "name": c["name"]} for c in named]
+        # No names on this system: cameras must be tried one by one, which only
+        # works while we aren't using them ourselves.
+        if self._cams is None and not self._switching:
+            self._cam_list = [
+                {"id": i, "name": f"Camera {i} ({size})"} for i, size in plane.list_cameras()
+            ]
+        return self._cam_list
 
     # —— frame loop ——
     def _start_loop(self) -> None:
@@ -441,7 +473,9 @@ class WebSession:
                 frames += 1
                 now = time.time()
                 if now - last_t >= 1.0:
-                    self.fps = frames / (now - last_t)
+                    cams = self._cams
+                    # With cameras on, show how fast they really deliver
+                    self.fps = cams.fps() if cams is not None else frames / (now - last_t)
                     frames = 0
                     last_t = now
                     self._push_state()
@@ -451,19 +485,27 @@ class WebSession:
             time.sleep(0.001)
 
     def _tick_live(self) -> None:
-        if self._capture_paused or self.phase in ("deciding",):
+        if self._capture_paused or self.phase == "deciding":
             time.sleep(0.03)
             return
+        # The browser gets ~18 pictures a second; preparing more is wasted work
+        # that the recorder could use
+        rest = self._last_live_tick + LIVE_VIEW_GAP_S - time.perf_counter()
+        if rest > 0:
+            time.sleep(rest)
+        self._last_live_tick = time.perf_counter()
         fl = fr = None
         with self._lock:
-            pi = self._pi_client
+            cams = self._cams
             cap_l, cap_r = self._cap_l, self._cap_r
             orient = self._orient
             mode = self.mode
-        if pi is not None:
-            pair = pi.latest()
-            if pair is not None:
-                fl, fr = pair[0], pair[1]
+        if cams is not None:
+            pair = cams.latest()
+            if pair is not None and pair[0] != self._cams_seq:
+                self._cams_seq = pair[0]
+                fl = cam_orient.orient_side(pair[1], "left", orient)
+                fr = cam_orient.orient_side(pair[2], "right", orient)
         elif cap_l is not None and cap_r is not None:
             ok_l, raw_l = cap_l.read()
             ok_r, raw_r = cap_r.read()
@@ -479,8 +521,12 @@ class WebSession:
                 fr = cam_orient.orient_side(raw_r, "right", orient)
 
         if fl is None or fr is None:
-            time.sleep(0.02)
+            time.sleep(0.005 if cams is not None else 0.02)
             return
+        raw = (fl, fr)
+        fl, fr = undistort_pair(fl, fr)
+        if fl is raw[0] or fr is raw[1]:
+            raw = (raw[0].copy(), raw[1].copy())  # overlays below draw in place
 
         # Optional ChArUco overlay
         if self._board_detect:
@@ -525,6 +571,7 @@ class WebSession:
         jl, jr = _jpeg(fl), _jpeg(fr)
         with self._lock:
             self._frame_l, self._frame_r = fl, fr
+            self._raw_pair = raw
             self._jpeg_l, self._jpeg_r = jl, jr
         self._push_frames()
 
@@ -565,7 +612,9 @@ class WebSession:
             speed = max(0.125, float(self.call.speed or 1.0))
             if self.call.playing:
                 # Accumulate fractional frames so ½ / ¼ / ⅛ work correctly
-                self._replay_accum += speed
+                # A faster clip has more pictures per second of play
+                fps = float(getattr(self._last_event, "clip_fps", 0.0) or 0.0)
+                self._replay_accum += speed * max(1.0, fps / TUNED_FPS)
                 step = int(self._replay_accum)
                 if step >= 1:
                     self._replay_accum -= step
@@ -622,44 +671,119 @@ class WebSession:
             if self.phase in ("replay", "deciding", "armed"):
                 self.phase = "watching" if self.source_ready else "idle"
             self._clear_call_locked()
-        LOG.action("Home — back to watching")
+            self._set_watching_locked(False)
+        LOG.action("Home")
         self._push_state()
         return self.snapshot()
 
     def arm(self) -> dict[str, Any]:
         if not self.source_ready:
-            raise ValueError("Source not ready — open Demo, Local cams, or Pi first")
+            raise ValueError("Turn on the cameras or open a demo first")
         if self.phase == "deciding":
             return self.snapshot()
         if self.mode == "demo":
             return self._start_demo_decide()
         if not self.aligned and self.plane_snap is None:
-            LOG.warn("Arm without plane — detect may lack Call geometry", code="PLANE_MISSING")
+            LOG.warn("Posts not marked, so calls can't be made", code="PLANE_MISSING")
         with self._lock:
-            self.detect_armed = True
-            self.phase = "armed"
-        LOG.action("Detect armed")
-        if self._pi_client is not None:
-            try:
-                self._pi_client.send_arm(True)
-            except Exception as exc:  # noqa: BLE001
-                LOG.warn(f"Pi arm command failed: {exc}")
+            self._set_watching_locked(True)
+        # Load the ball model now so the first shot isn't slow
+        threading.Thread(target=self._ball_model, daemon=True).start()
+        LOG.action("Watching for shots")
         self._push_state()
         return self.snapshot()
 
     def disarm(self) -> dict[str, Any]:
         with self._lock:
-            self.detect_armed = False
-            if self.phase == "armed":
-                self.phase = "watching"
-        if self._pi_client is not None:
-            try:
-                self._pi_client.send_arm(False)
-            except Exception:  # noqa: BLE001
-                pass
-        LOG.action("Detect disarmed")
+            self._set_watching_locked(False)
+        LOG.action("Stopped watching")
         self._push_state()
         return self.snapshot()
+
+    def _set_watching_locked(self, on: bool) -> None:
+        """Start or stop looking for shots on the USB cameras."""
+        self._watch_id += 1
+        self._shot_waiting = False
+        self.detect_armed = bool(on)
+        if on:
+            self.phase = "armed"
+        elif self.phase == "armed":
+            self.phase = "watching"
+        if self._cams is not None:
+            self._cams.arm(on)
+
+    def _on_clip(self, clip: Clip) -> None:
+        """A clip was recorded (camera thread). Watching carries on meanwhile."""
+        LOG.info(f"Recorded {len(clip.frames_l)} frames at {clip.fps:.0f} fps, checking")
+        try:
+            self._clips.put_nowait((self._watch_id, clip))
+        except queue.Full:
+            LOG.warn("Too many clips waiting, skipped one", hint="Close the open call")
+            return
+        with self._lock:
+            if self._decide_thread is None or not self._decide_thread.is_alive():
+                self._decide_thread = threading.Thread(
+                    target=self._decide_clips, name="wreneye-decide", daemon=True,
+                )
+                self._decide_thread.start()
+
+    def _decide_clips(self) -> None:
+        while not self._stop.is_set():
+            watch_id, clip = self._clips.get()
+            if watch_id != self._watch_id:
+                continue
+            self._checking = True
+            self._push_state()
+            try:
+                self._decide_clip(watch_id, clip)
+            except Exception as exc:  # noqa: BLE001
+                LOG.error(f"Could not check that clip: {exc}")
+            finally:
+                self._checking = False
+                self._push_state()
+
+    def _decide_clip(self, watch_id: int, clip: Clip) -> None:
+        started = time.perf_counter()
+        result = self._try_real_decide(
+            _UprightFrames(clip.frames_l, "left", self._orient),
+            _UprightFrames(clip.frames_r, "right", self._orient),
+            fps=clip.fps, times=(clip.times_l, clip.times_r),
+        )
+        LOG.info(f"Checked in {time.perf_counter() - started:.1f} s")
+        if watch_id != self._watch_id:
+            return  # stopped or switched source meanwhile
+        if result is None or not should_open_instant_replay(result):
+            LOG.info("No shot in that clip, still watching")
+            return
+        # Write the video while the replay opens; it keeps its own list of pictures
+        threading.Thread(
+            target=self._save_event, args=(replace(result), clip.fps),
+            name="wreneye-save", daemon=True,
+        ).start()
+        while self.phase == "replay" and watch_id == self._watch_id:
+            if not self._shot_waiting:
+                self._shot_waiting = True
+                self._push_state()
+            time.sleep(0.1)
+        self._shot_waiting = False
+        if watch_id == self._watch_id and self.phase == "armed":
+            self._enter_replay(result, detail=ui_helpers.explain_call(result.banner).meaning)
+
+    @staticmethod
+    def _save_event(result: EventResult, fps: float) -> None:
+        try:
+            save_event(result, fps)
+        except Exception as exc:  # noqa: BLE001
+            LOG.warn(f"Auto-save event failed: {exc}")
+
+    def _ball_model(self):
+        """The YOLO ball model, loaded once. None when it isn't installed."""
+        with self._model_lock:
+            if self._model is None:
+                path = PROJECT_ROOT / "models" / "football_yolov8n.pt"
+                if path.is_file():
+                    self._model, _ = plane.load_ball_model(str(path))
+            return self._model
 
     def _start_demo_decide(self) -> dict[str, Any]:
         """Kick off demo decide on a worker thread so the UI stays responsive."""
@@ -701,8 +825,8 @@ class WebSession:
         self._stop_captures()
         frames_l: list[np.ndarray] = []
         frames_r: list[np.ndarray] = []
-        cap_l = _open_capture(str(demo.left))
-        cap_r = _open_capture(str(demo.right))
+        cap_l = cv2.VideoCapture(str(demo.left))
+        cap_r = cv2.VideoCapture(str(demo.right))
         try:
             while True:
                 ok_l, raw_l = cap_l.read()
@@ -711,6 +835,7 @@ class WebSession:
                     break
                 fl = cam_orient.orient_side(raw_l, "left", self._orient)
                 fr = cam_orient.orient_side(raw_r, "right", self._orient)
+                fl, fr = undistort_pair(fl, fr)
                 frames_l.append(fl)
                 frames_r.append(fr)
                 if len(frames_l) > 400:
@@ -801,20 +926,24 @@ class WebSession:
         self,
         frames_l: list[np.ndarray],
         frames_r: list[np.ndarray],
+        *,
+        fps: float = 15.0,
+        times: tuple[list[float], list[float]] | None = None,
     ) -> EventResult | None:
-        model_path = PROJECT_ROOT / "models" / "football_yolov8n.pt"
-        if not model_path.is_file():
+        model = self._ball_model()
+        if model is None:
             return None
-        from ultralytics import YOLO
-
         from wreneye import stereo_config as scfg
-        from wreneye.event_pipeline import decide_from_dets, track_clip_quality
+        from wreneye.event_pipeline import (
+            decide_from_dets,
+            sync_right_to_left,
+            track_clip_quality,
+        )
         from wreneye.event_pipeline import _build_trail_uvs as build_trail_uvs
-        from wreneye.stereo_calibrate import make_proj_for_side
+        from wreneye.cam_angles import stereo_projs
         from wreneye.stereo_config import camera_positions
 
         s = get_settings()
-        model = YOLO(str(model_path))
         h, w = frames_l[0].shape[:2]
         data = self.plane_snap if isinstance(self.plane_snap, dict) else {}
         # Mouth / cam spacing = settings only (never plane.json / click span)
@@ -827,8 +956,18 @@ class WebSession:
         pos_l_t, pos_r_t = camera_positions(baseline, behind)
         pos_l = np.asarray(pos_l_t, dtype=np.float64)
         pos_r = np.asarray(pos_r_t, dtype=np.float64)
-        P1 = make_proj_for_side("left", pos_l, h_left, v_angle, focal, w, h)
-        P2 = make_proj_for_side("right", pos_r, h_right, v_angle, focal, w, h)
+        clicks = plane.ClickState()
+        clicks.load_dict(data.get("clicks") or {})
+        if not clicks.both_posts_ready():
+            clicks.far_l = list(self.align.far_l[:2])
+            clicks.far_r = list(self.align.far_r[:2])
+            clicks.near_l = list(self.align.near_l[:2])
+            clicks.near_r = list(self.align.near_r[:2])
+        P1, P2 = stereo_projs(
+            clicks, pos_l=pos_l, pos_r=pos_r, nominal=(h_left, h_right, v_angle),
+            focal_l=focal, focal_r=focal, wh_l=(w, h), wh_r=(w, h),
+            click_wh=(int(data.get("image_width") or w), int(data.get("image_height") or h)),
+        )
         dets, _stats = track_clip_quality(
             frames_l,
             frames_r,
@@ -840,34 +979,20 @@ class WebSession:
             pos_l=pos_l,
             pos_r=pos_r,
             require_stereo=False,
+            fps=fps,
         )
         if not dets:
             return None
+        if times is not None:  # from the cameras: drop the still lead-in and tail
+            part = _around_the_ball(dets, fps)
+            dets, frames_l, frames_r = dets[part], frames_l[part], frames_r[part]
+            times = (times[0][part], times[1][part])
 
         if self.plane_snap is not None or self.aligned:
-            # Z=0 = Align posts/mouth plane (same as yellow overlay)
-            plane_frame = None
-            clicks = plane.ClickState()
-            clicks.load_dict((data or {}).get("clicks") or {})
-            if not clicks.both_posts_ready():
-                clicks.far_l = list(self.align.far_l[:2])
-                clicks.far_r = list(self.align.far_r[:2])
-                clicks.near_l = list(self.align.near_l[:2])
-                clicks.near_r = list(self.align.near_r[:2])
-            if clicks.both_posts_ready():
-                plane_frame, pnote = plane.fit_goal_plane_from_clicks(
-                    clicks, P1, P2,
-                    pos_l=pos_l, pos_r=pos_r,
-                    baseline_fallback=baseline,
-                )
-                if plane_frame is None:
-                    LOG.warn(f"Align plane fit skipped: {pnote}")
-                else:
-                    LOG.info(pnote)
             result = decide_from_dets(
-                dets, P1, P2, pos_l, pos_r, baseline,
-                plane_frame=plane_frame,
-                align_clicks=clicks,
+                sync_right_to_left(dets, *times) if times else dets,
+                P1, P2, pos_l, pos_r, baseline,
+                align_clicks=clicks, fps=fps,
             )
         else:
             # Boxes + 2D trail without a plane (no 3D call)
@@ -886,11 +1011,10 @@ class WebSession:
                 frame_uv_r=build_trail_uvs(dets, side="r"),
                 message=f"Tracked ball ({hits} hits) — Align for 3D call",
             )
-        result.frames_l = frames_l
-        result.frames_r = frames_r
-        result.frames_l_clean = [f.copy() for f in frames_l]
-        result.frames_r_clean = [f.copy() for f in frames_r]
-        result.clip_fps = 15.0
+        # Overlays are painted on copies, so these can be the same pictures
+        result.frames_l = result.frames_l_clean = list(frames_l)
+        result.frames_r = result.frames_r_clean = list(frames_r)
+        result.clip_fps = fps
         result.dets = list(dets)
         return result
 
@@ -1061,11 +1185,14 @@ class WebSession:
             LOG.warn(f"Replay overlay bake skipped: {exc}")
 
         s = get_settings()
+        scene = build_scene(result, baseline_m=s.baseline_m, gaa=s.gaa_goal)
         metrics0 = self._metrics_for_frame(result, 0)
         conf = float(getattr(result, "confidence", 0.0) or 0.0)
         conf_note = str(getattr(result, "confidence_note", "") or "")
         with self._lock:
             self._last_event = result
+            self._ortho_scene = scene
+            self._ortho_id += 1
             self._replay_frames_l = list(result.frames_l)
             self._replay_frames_r = list(result.frames_r)
             self.phase = "replay"
@@ -1088,6 +1215,7 @@ class WebSession:
                 ),
                 confidence=conf,
                 confidence_note=conf_note,
+                ortho_id=self._ortho_id,
             )
         self._replay_stop.clear()
         conf_txt = f" · {conf:.0f}%" if conf > 0 else ""
@@ -1157,14 +1285,21 @@ class WebSession:
     def _clear_call_locked(self) -> None:
         self.call = CallState()
         self._last_event = None
+        self._ortho_scene = None
         self._replay_frames_l = []
         self._replay_frames_r = []
 
     def close_call(self) -> dict[str, Any]:
         with self._lock:
             self._clear_call_locked()
-            self.phase = "watching" if self.source_ready else "idle"
-        LOG.action("Closed call — watching")
+            again = self._cams is not None and self._cams.armed
+            if again:  # the cameras kept watching behind the replay
+                self.phase = "armed"
+                self.detect_armed = True
+            else:
+                self.phase = "watching" if self.source_ready else "idle"
+                self._set_watching_locked(False)
+        LOG.action("Closed call, watching for the next shot" if again else "Closed call")
         self._push_state()
         return self.snapshot()
 
@@ -1363,8 +1498,8 @@ class WebSession:
     # —— align ——
     def align_start(self) -> dict[str, Any]:
         with self._lock:
+            self._set_watching_locked(False)
             self.phase = "align"
-            self.detect_armed = False
             self.align = AlignClicks()
         LOG.action("Align started — click posts")
         self._push_state()
@@ -1449,6 +1584,7 @@ class WebSession:
 
         from wreneye import stereo_config as scfg
         from wreneye.app_common import lock_align_geometry
+        from wreneye.cam_angles import angles_note, solve_rig_angles, stereo_projs
         from wreneye.stereo_calibrate import make_proj_for_side
         from wreneye.stereo_config import camera_positions
 
@@ -1461,8 +1597,10 @@ class WebSession:
         pos_or = np.array([s.baseline_m / 2.0, 0.0, 0.0], dtype=np.float64)
         h_left = float(s.h_angle_deg)
         h_right = -abs(float(s.h_angle_deg))
-        P1 = make_proj_for_side("left", pos_l, h_left, s.v_angle_deg, focal, w, h)
-        P2 = make_proj_for_side("right", pos_r, h_right, s.v_angle_deg, focal, wr, hr)
+        P1, P2 = stereo_projs(
+            clicks, pos_l=pos_l, pos_r=pos_r, nominal=(h_left, h_right, s.v_angle_deg),
+            focal_l=focal, focal_r=focal, wh_l=(w, h), wh_r=(wr, hr),
+        )
         Po1 = make_proj_for_side("left", pos_ol, h_left, s.v_angle_deg, focal, w, h)
         Po2 = make_proj_for_side("right", pos_or, h_right, s.v_angle_deg, focal, wr, hr)
         extend_up = 3.0
@@ -1494,7 +1632,11 @@ class WebSession:
         self._live_post_ov = {"key": None, "l": None, "r": None}
         with self._lock:
             self.phase = "watching"
-        LOG.action(f"Plane saved → {plane.PLANE_PATH}", detail=note)
+        angles = solve_rig_angles(
+            clicks, pos_l=pos_l, pos_r=pos_r, focal_l=focal, focal_r=focal,
+            wh_l=(w, h), wh_r=(wr, hr),
+        )
+        LOG.action(f"Plane saved → {plane.PLANE_PATH}", detail=f"{angles_note(angles)} · {note}")
         self._push_state()
         return self.snapshot()
 
@@ -1521,11 +1663,11 @@ class WebSession:
         return self.snapshot()
 
     def capture_for_lens(self, side: str) -> np.ndarray:
+        """Camera picture before lens straightening and without overlays."""
         with self._lock:
-            frame = self._frame_l if side.lower().startswith("l") else self._frame_r
-            if frame is None:
+            if self._raw_pair is None:
                 raise ValueError("No live frame — open a source first")
-            return frame.copy()
+            return self._raw_pair[0 if side.lower().startswith("l") else 1].copy()
 
 
 SESSION = WebSession()
