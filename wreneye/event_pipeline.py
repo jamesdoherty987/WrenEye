@@ -180,6 +180,7 @@ class EventResult:
     crossing_uv_l: tuple[float, float] | None = None
     crossing_uv_r: tuple[float, float] | None = None
     crossing_frame_i: int | None = None  # frame index of stereo Z=0 (both cams)
+    mark_frame_i: int | None = None  # first frame that shows the green mark
     n_frames: int = 0
     n_stereo: int = 0
     call_baseline_m: float = 0.0  # mouth width used for the Call
@@ -1567,6 +1568,30 @@ def _try_2d_bar_cross_call(
     )
 
 
+def _whole_ball_over(
+    crossing: tuple[float, float, float],
+    frame_xyz: list[tuple[float, float, float] | None],
+    start_i: int,
+    ball_r: float,
+) -> tuple[tuple[float, float, float], int] | None:
+    """
+    Where and in which frame the whole ball is first past the line, not just its
+    centre. None if it wasn't tracked that far (or came back first).
+    """
+    prev = crossing
+    for i in range(start_i, len(frame_xyz)):
+        p = frame_xyz[i]
+        if p is None:
+            continue
+        if p[2] > 0.0:
+            return None
+        if p[2] <= -ball_r:
+            t = (prev[2] + ball_r) / (prev[2] - p[2])
+            return _lerp_xyz(prev, p, t), i
+        prev = p
+    return None
+
+
 def decide_from_dets(
     dets: list[FrameDet],
     P1: np.ndarray,
@@ -1762,6 +1787,7 @@ def decide_from_dets(
     # wrongly turning yellow-line crosses into SIP.
     crossing_uv_l = crossing_uv_r = None
     crossing_frame_i: int | None = None
+    mark_frame_i: int | None = None
     if final != EventCall.NO_CROSS and cross_i_b is not None:
         mark_i = int(cross_i_b)
         if from_2d_bar:
@@ -1792,7 +1818,15 @@ def decide_from_dets(
             )
             # Between two pictures the ball doesn't move evenly on screen, so a
             # straight line between its boxes lands short: use the 3D point
-            at = (crossing[0], crossing[1], crossing[2] + z_shift)
+            at = (crossing[0], crossing[1], crossing[2])
+            # A ball centred on the line always looks like it's on the far post
+            # from beside the goal, so mark it once it is all the way over
+            over = None if final == EventCall.POST else _whole_ball_over(
+                at, frame_xyz, mark_i, float(getattr(plane, "BALL_RADIUS_M", 0.11) or 0.11),
+            )
+            if over is not None:
+                at, mark_frame_i = over
+            at = (at[0], at[1], at[2] + z_shift)
             uv_l = _project_xyz_uv(at, P1) or uv_l
             uv_r = _project_xyz_uv(at, P2) or uv_r
         else:
@@ -1802,6 +1836,8 @@ def decide_from_dets(
             crossing_uv_l = uv_l
             crossing_uv_r = uv_r
             crossing_frame_i = int(mark_i)
+            if mark_frame_i is None:
+                mark_frame_i = crossing_frame_i
             cross_i_b = int(mark_i)
         else:
             note += "; Call voided (no green mark on both cams)"
@@ -1852,6 +1888,7 @@ def decide_from_dets(
         crossing_uv_l=crossing_uv_l,
         crossing_uv_r=crossing_uv_r,
         crossing_frame_i=crossing_frame_i,
+        mark_frame_i=mark_frame_i,
         n_frames=len(dets),
         n_stereo=n_same,
         call_baseline_m=float(call_baseline),

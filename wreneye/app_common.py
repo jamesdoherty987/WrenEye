@@ -468,9 +468,7 @@ def stamp_replay_planes(
             round(float(extend_up), 4),
             None if snap_l is None else id(snap_l),
             None if snap_r is None else id(snap_r),
-            len(ck.far_l), len(ck.near_l),
-            len(ck.far_r), len(ck.near_r),
-            round(sx, 5), round(sy, 5),
+            str((ck.far_l, ck.near_l, ck.far_r, ck.near_r)),
         )
         if (
             _REPLAY_OV_CACHE.get("key") != key
@@ -596,9 +594,9 @@ def advance_replay_clock(
 def _crossing_marks(result, i: int) -> tuple:
     """
     (left, right) green mark for replay frame i, each (u, v, ball radius px) or
-    None. Up from the crossing to the end.
+    None. Up from when the ball is over the line to the end.
     """
-    at = getattr(result, "crossing_frame_i", None)
+    at = getattr(result, "mark_frame_i", None)
     if at is None or i < int(at):
         return None, None
     # The crossing usually falls between two pictures: average the ball's size
