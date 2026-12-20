@@ -44,7 +44,7 @@ export async function getCameras(): Promise<CameraItem[]> {
 export async function setSource(
   mode: string,
   demo?: string | null,
-  cams?: { left: CameraItem["id"]; right: CameraItem["id"] },
+  cams?: { left: CameraItem["id"] | null; right: CameraItem["id"] | null },
 ) {
   return parse(
     await fetch("/api/source", {

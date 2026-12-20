@@ -192,6 +192,8 @@ export function LivePage({
     });
   }
 
+  // A replay covers the live pictures, so a lost camera doesn't matter there
+  const camErrors = inReplay ? ["", ""] : (state?.camera_errors ?? ["", ""]);
   const armed = !!state?.detect_armed && mode !== "demo";
   const cameraNote = state?.watch_status || state?.source_message || "My cameras";
 
@@ -416,6 +418,7 @@ export function LivePage({
             label="L"
             onAspect={setCamAspect}
             src={leftSrc}
+            error={camErrors[0]}
             active={inAlign && state?.align_step?.side === "L"}
             emptyText={switching ? "Opening…" : ready ? "" : "No source"}
             onClickFrame={
@@ -431,6 +434,7 @@ export function LivePage({
             fill
             label="R"
             src={rightSrc}
+            error={camErrors[1]}
             active={inAlign && state?.align_step?.side === "R"}
             emptyText={switching ? "Opening…" : ready ? "" : "No source"}
             onClickFrame={

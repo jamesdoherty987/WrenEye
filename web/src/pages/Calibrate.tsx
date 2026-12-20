@@ -218,8 +218,8 @@ export function CalibratePage({
             </div>
           </div>
           <div className="grid gap-3 lg:grid-cols-2">
-            <CamPanel label="LEFT" src={leftSrc} emptyText="Open Live source for preview" />
-            <CamPanel label="RIGHT" src={rightSrc} emptyText="Open Live source for preview" />
+            <CamPanel label="LEFT" src={leftSrc} error={state?.phase === "replay" ? "" : state?.camera_errors?.[0]} emptyText="Open Live source for preview" />
+            <CamPanel label="RIGHT" src={rightSrc} error={state?.phase === "replay" ? "" : state?.camera_errors?.[1]} emptyText="Open Live source for preview" />
           </div>
         </div>
       ) : null}
@@ -272,7 +272,7 @@ export function CalibratePage({
           <div className="grid gap-3 lg:grid-cols-2">
             <CamPanel
               label="LEFT"
-              src={leftSrc}
+              src={leftSrc} error={state?.phase === "replay" ? "" : state?.camera_errors?.[0]}
               active={state?.phase === "align" && state?.align_step?.side === "L"}
               onClickFrame={
                 state?.phase === "align"
@@ -283,7 +283,7 @@ export function CalibratePage({
             />
             <CamPanel
               label="RIGHT"
-              src={rightSrc}
+              src={rightSrc} error={state?.phase === "replay" ? "" : state?.camera_errors?.[1]}
               active={state?.phase === "align" && state?.align_step?.side === "R"}
               onClickFrame={
                 state?.phase === "align"
@@ -327,8 +327,8 @@ export function CalibratePage({
             </div>
           </div>
           <div className="grid gap-3 lg:grid-cols-2">
-            <CamPanel label="LEFT" src={leftSrc} />
-            <CamPanel label="RIGHT" src={rightSrc} />
+            <CamPanel label="LEFT" src={leftSrc} error={state?.phase === "replay" ? "" : state?.camera_errors?.[0]} />
+            <CamPanel label="RIGHT" src={rightSrc} error={state?.phase === "replay" ? "" : state?.camera_errors?.[1]} />
           </div>
         </div>
       ) : null}

@@ -53,7 +53,7 @@ function CameraPicker({
 }: {
   current: NonNullable<SessionState["cameras"]>;
   disabled: boolean;
-  onPick: (left: CameraItem["id"], right: CameraItem["id"]) => void;
+  onPick: (left: CameraItem["id"] | null, right: CameraItem["id"] | null) => void;
 }) {
   const [cams, setCams] = useState<CameraItem[]>([]);
   const [left, right] = current;
@@ -66,7 +66,7 @@ function CameraPicker({
 
   const options = [...cams];
   for (const id of current) {
-    if (!options.some((c) => c.id === id)) options.push({ id, name: `Camera ${id}` });
+    if (id !== null && !options.some((c) => c.id === id)) options.push({ id, name: `Camera ${id}` });
   }
   // Two of the same model look identical in a list, so number them
   const label = (c: CameraItem) =>
@@ -89,9 +89,10 @@ function CameraPicker({
           <select
             className="field min-h-10"
             disabled={disabled}
-            value={String(side === "left" ? left : right)}
+            value={String((side === "left" ? left : right) ?? "")}
             onChange={(e) => choose(side, e.target.value)}
           >
+            {(side === "left" ? left : right) === null ? <option value="">Not found</option> : null}
             {options.map((c) => (
               <option key={String(c.id)} value={String(c.id)}>
                 {label(c)}
@@ -295,10 +296,16 @@ export function SetupPage({
             </TooltipButton>
           </div>
           {state?.source_ready ? (
-            <p className="mt-3 text-sm text-pitch-400">
+            <p
+              className={`mt-3 text-sm ${
+                state.camera_errors?.some(Boolean) ? "text-amber-warn" : "text-pitch-400"
+              }`}
+            >
               {state.mode === "demo"
                 ? "Demo is playing. Continue when both sides show a picture."
-                : "Cameras are on. Continue when both sides look live."}
+                : state.camera_errors?.some(Boolean)
+                  ? "Only one camera is working. You need both to mark the posts and make calls."
+                  : "Cameras are on. Continue when both sides look live."}
             </p>
           ) : (
             <p className="mt-3 text-sm text-mist-500">
@@ -315,8 +322,8 @@ export function SetupPage({
             />
           ) : null}
           <div className="mt-4 grid gap-2 sm:grid-cols-2">
-            <CamPanel label="LEFT" src={leftSrc} emptyText="No picture yet" />
-            <CamPanel label="RIGHT" src={rightSrc} emptyText="No picture yet" />
+            <CamPanel label="LEFT" src={leftSrc} error={state?.camera_errors?.[0]} emptyText="No picture yet" />
+            <CamPanel label="RIGHT" src={rightSrc} error={state?.camera_errors?.[1]} emptyText="No picture yet" />
           </div>
           <StepNav
             onBack={goBack}
@@ -353,8 +360,8 @@ export function SetupPage({
             </TooltipButton>
           </div>
           <div className="mt-4 grid gap-2 sm:grid-cols-2">
-            <CamPanel label="LEFT" src={leftSrc} emptyText="No picture yet" />
-            <CamPanel label="RIGHT" src={rightSrc} emptyText="No picture yet" />
+            <CamPanel label="LEFT" src={leftSrc} error={state?.camera_errors?.[0]} emptyText="No picture yet" />
+            <CamPanel label="RIGHT" src={rightSrc} error={state?.camera_errors?.[1]} emptyText="No picture yet" />
           </div>
           <StepNav onBack={goBack} nextLabel="Looks good" onNext={goNext} />
         </div>

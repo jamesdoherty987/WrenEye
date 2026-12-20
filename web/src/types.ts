@@ -79,8 +79,10 @@ export type SessionState = {
   detect_armed: boolean;
   /** What the cameras are doing while watching, or what's wrong with them. */
   watch_status: string;
-  /** [left, right] camera ids while the cameras are on. */
-  cameras: [CameraItem["id"], CameraItem["id"]] | null;
+  /** [left, right] camera ids while the cameras are on; null where none is plugged in. */
+  cameras: [CameraItem["id"] | null, CameraItem["id"] | null] | null;
+  /** [left, right]: why that camera has no picture, or "". */
+  camera_errors: [string, string];
   orient: string;
   orient_left: string;
   orient_right: string;

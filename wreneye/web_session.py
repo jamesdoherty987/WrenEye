@@ -29,7 +29,7 @@ from wreneye.event_pipeline import (
     save_kept_recording,
 )
 from wreneye.lens_calib import load_lens_calib, undistort_pair
-from wreneye.local_cams import CameraPair, Clip
+from wreneye.local_cams import CameraPair, Clip, find_cameras
 from wreneye.ortho_view import build_scene
 from wreneye.settings import get_settings
 from wreneye import ui as ui_helpers
@@ -175,7 +175,7 @@ class WebSession:
         # Held to read or release the demo videos: doing both at once kills the process
         self._cap_lock = threading.Lock()
         self._frame_l: np.ndarray | None = None
-        self._raw_pair: tuple[np.ndarray, np.ndarray] | None = None
+        self._raw_pair: tuple[np.ndarray | None, np.ndarray | None] | None = None
         self._frame_r: np.ndarray | None = None
         self._jpeg_l: bytes = b""
         self._jpeg_r: bytes = b""
@@ -250,6 +250,10 @@ class WebSession:
                 "detect_armed": self.detect_armed,
                 "watch_status": self._watch_status(),
                 "cameras": list(self._cams.specs) if self._cams is not None else None,
+                # [left, right]: what to show in place of a camera's picture
+                "camera_errors": (
+                    list(self._cams.problems) if self._cams is not None else ["", ""]
+                ),
                 "orient": self._orient.label(),
                 "orient_left": self._orient.left.label(),
                 "orient_right": self._orient.right.label(),
@@ -326,7 +330,7 @@ class WebSession:
         self,
         mode: str,
         demo: str | None = None,
-        cameras: tuple[int | str, int | str] | None = None,
+        cameras: tuple[int | str | None, int | str | None] | None = None,
     ) -> dict[str, Any]:
         mode = (mode or "").strip().lower()
         if mode not in ("local", "demo"):
@@ -376,6 +380,8 @@ class WebSession:
     def _ready_message(self) -> str:
         if self.mode == "demo":
             return f"Demo ready - {self.demo_name or 'first clip'}"
+        if self._cams is not None and self._cams.problem:
+            return self._cams.problem
         return "Cameras ready"
 
     def _stop_captures(self) -> None:
@@ -423,19 +429,26 @@ class WebSession:
         self._capture_paused = False
         LOG.info(f"Opened demo {demo.label()}")
 
-    def _open_local(self, cameras: tuple[int | str, int | str] | None = None) -> None:
+    def _open_local(
+        self, cameras: tuple[int | str | None, int | str | None] | None = None,
+    ) -> None:
         try:
-            left, right = plane.resolve_camera_pair(*(cameras or (None, None)))
+            left, right, dead = (*cameras, None) if cameras else find_cameras()
+            if left is not None and left == right:
+                raise RuntimeError("Pick a different camera for each side.")
             cams = CameraPair(
-                left, right, get_settings(),
+                left, right, get_settings(), dead=dead,
                 on_clip=self._on_clip, on_status=self._push_state,
             )
         except RuntimeError as exc:
             raise cam_open_failed(str(exc)) from exc
-        plane.save_cameras(left, right)
+        if left is not None and right is not None and dead is None:
+            plane.save_cameras(left, right)
         self._cams = cams
         self._orient = cam_orient.load_cam_orient(reload=True)
         self._capture_paused = False
+        if cams.problems != ["", ""]:
+            LOG.warn(" ".join(p for p in cams.problems if p))
         LOG.info(f"Opened cameras: left {left}, right {right}")
 
     def list_cameras(self) -> list[dict[str, Any]]:
@@ -498,6 +511,7 @@ class WebSession:
             time.sleep(rest)
         self._last_live_tick = time.perf_counter()
         fl = fr = None
+        missing = (False, False)
         with self._lock:
             cams = self._cams
             cap_l, cap_r = self._cap_l, self._cap_r
@@ -507,8 +521,14 @@ class WebSession:
             pair = cams.latest()
             if pair is not None and pair[0] != self._cams_seq:
                 self._cams_seq = pair[0]
-                fl = cam_orient.orient_side(pair[1], "left", orient)
-                fr = cam_orient.orient_side(pair[2], "right", orient)
+                missing = (pair[1] is None, pair[2] is None)
+                if not missing[0]:
+                    fl = cam_orient.orient_side(pair[1], "left", orient)
+                if not missing[1]:
+                    fr = cam_orient.orient_side(pair[2], "right", orient)
+                # A black stand-in keeps the steps below simple; it is never shown
+                fl = np.zeros_like(fr) if missing[0] else fl
+                fr = np.zeros_like(fl) if missing[1] else fr
         elif cap_l is not None and cap_r is not None:
             with self._cap_lock:
                 if cap_l is not self._cap_l or cap_r is not self._cap_r:
@@ -574,10 +594,12 @@ class WebSession:
             except Exception:  # noqa: BLE001
                 pass
 
-        jl, jr = _jpeg(fl), _jpeg(fr)
+        jl = b"" if missing[0] else _jpeg(fl)
+        jr = b"" if missing[1] else _jpeg(fr)
         with self._lock:
-            self._frame_l, self._frame_r = fl, fr
-            self._raw_pair = raw
+            self._frame_l = None if missing[0] else fl
+            self._frame_r = None if missing[1] else fr
+            self._raw_pair = (None if missing[0] else raw[0], None if missing[1] else raw[1])
             self._jpeg_l, self._jpeg_r = jl, jr
         self._push_frames()
 
@@ -1503,6 +1525,8 @@ class WebSession:
 
     # —— align ——
     def align_start(self) -> dict[str, Any]:
+        if self._cams is not None and self._cams.problem:
+            raise align_need_more(f"Both cameras are needed. {self._cams.problem}")
         with self._lock:
             self._set_watching_locked(False)
             self.phase = "align"
@@ -1671,9 +1695,10 @@ class WebSession:
     def capture_for_lens(self, side: str) -> np.ndarray:
         """Camera picture before lens straightening and without overlays."""
         with self._lock:
-            if self._raw_pair is None:
+            raw = (self._raw_pair or (None, None))[0 if side.lower().startswith("l") else 1]
+            if raw is None:
                 raise ValueError("No live frame — open a source first")
-            return self._raw_pair[0 if side.lower().startswith("l") else 1].copy()
+            return raw.copy()
 
 
 SESSION = WebSession()

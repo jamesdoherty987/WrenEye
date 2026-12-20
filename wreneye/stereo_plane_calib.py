@@ -333,6 +333,23 @@ def _backends() -> list[tuple[str, int]]:
     return [("DirectShow", cv2.CAP_DSHOW), ("MSMF", cv2.CAP_MSMF), ("default", cv2.CAP_ANY)]
 
 
+class SilentCamera(RuntimeError):
+    """Plugged in, but gives no picture (often the cable). `size` is what it offers."""
+
+    def __init__(self, msg: str, size: str = "") -> None:
+        super().__init__(msg)
+        self.size = size
+
+
+class OnlyOneCamera(RuntimeError):
+    """One usable camera. `silent` lists others plugged in that give no picture."""
+
+    def __init__(self, msg: str, live: int | str, silent: list[int]) -> None:
+        super().__init__(msg)
+        self.live = live
+        self.silent = silent
+
+
 def open_camera(
     spec: int | str,
     width: int | None = None,
@@ -392,6 +409,7 @@ def open_camera(
     # Integer index → multi-backend approach (Mac/Windows/Linux compat).
     index = int(raw)
     last_err = f"Could not open camera {index}."
+    silent_size = ""
     # Few attempts: each failed V4L2 read() can block seconds — 40× was a multi-minute hang.
     first_frame_tries = 6 if quiet else 12
     for name, backend in _backends():
@@ -413,12 +431,17 @@ def open_camera(
             if not quiet:
                 print(f"  Camera {index} OK via {name} — {fw}×{fh}")
             return cap
+        silent_size = "{:.0f}×{:.0f}".format(
+            cap.get(cv2.CAP_PROP_FRAME_WIDTH), cap.get(cv2.CAP_PROP_FRAME_HEIGHT),
+        )
         cap.release()
         last_err = f"Camera {index} via {name}: no valid frames at MJPG {w}×{h_cap}."
         if backend == cv2.CAP_DSHOW:
             break  # plugged in but silent (bad cable): MSMF would hang for minutes
     if mac_camera_access() != "ok":
         last_err = CAMERA_DENIED_HINT
+    if silent_size:
+        raise SilentCamera(last_err, silent_size)
     raise RuntimeError(last_err)
 
 
@@ -429,10 +452,16 @@ def _set_camera_fps(cap: cv2.VideoCapture, fps: float) -> None:
         try_set(cap, cv2.CAP_PROP_FOURCC, _fourcc_mjpg())
 
 
-def probe_camera(index: int) -> tuple[bool, str]:
+def probe_camera(
+    index: int, *, silent: list[tuple[int, str]] | None = None,
+) -> tuple[bool, str]:
     """Quick open/close check. Returns (ok, detail)."""
     try:
         cap = open_camera(index, quiet=True)
+    except SilentCamera as e:
+        if silent is not None:
+            silent.append((index, e.size))
+        return False, str(e)
     except RuntimeError as e:
         return False, str(e)
     h, w = 0, 0
@@ -515,9 +544,12 @@ def named_cameras() -> list[dict]:
     return cams
 
 
-def list_cameras(max_index: int = CAMERA_PROBE_MAX) -> list[tuple[int, str]]:
+def list_cameras(
+    max_index: int = CAMERA_PROBE_MAX, *, silent: list[tuple[int, str]] | None = None,
+) -> list[tuple[int, str]]:
     """
-    Return [(index, size_str), ...] for cameras that open.
+    Return [(index, size_str), ...] for cameras that open. Ones that are plugged in
+    but give no picture are added to `silent`.
 
     On Linux only probes /dev/videoN nodes that belong to a USB camera.
     """
@@ -547,7 +579,7 @@ def list_cameras(max_index: int = CAMERA_PROBE_MAX) -> list[tuple[int, str]]:
 
     named = named_cameras()
     for i in range(len(named) or max_index):
-        ok, detail = probe_camera(i)
+        ok, detail = probe_camera(i, silent=silent)
         if ok:
             found.append((i, f"{named[i]['name']}, {detail}" if named else detail))
         elif not named and i > 3:
@@ -632,8 +664,9 @@ class LatestFrameCam:
             except Exception:
                 ok, frame = False, None
             now = time.perf_counter()
-            if ok and frame is not None and getattr(frame, "size", 0) > 0:
-                thumb = self._thumb(frame)
+            # Pure black is Windows standing in for a camera that sends nothing
+            thumb = self._thumb(frame) if ok and frame is not None else None
+            if thumb is not None and thumb.any():
                 with self._lock:
                     prev = self._last_thumb
                     # Bit-identical thumbs = stuck buffer (sensor noise normally changes it)
@@ -901,6 +934,18 @@ def load_saved_cameras() -> tuple[int, int] | None:
     return None
 
 
+def saved_side(index: int | str) -> str | None:
+    """Which side this camera was on last time, even if the other one is gone."""
+    try:
+        data = json.loads(CAMERAS_PATH.read_text())
+    except (OSError, json.JSONDecodeError):
+        return None
+    key, me = "index", index
+    if data.get("left_uid"):
+        key, me = "uid", next((c["uid"] for c in named_cameras() if c["index"] == index), None)
+    return next((s for s in ("left", "right") if me is not None and data.get(f"{s}_{key}") == me), None)
+
+
 def save_cameras(left: int | str, right: int | str) -> None:
     CAMERAS_PATH.parent.mkdir(parents=True, exist_ok=True)
     payload: dict = {"left_index": left, "right_index": right}
@@ -950,6 +995,7 @@ def resolve_camera_pair(
     saved = load_saved_cameras()
     print("Discovering cameras...")
     named = named_cameras()
+    silent: list[int] = []
     if named:
         # Names are enough: no need to switch on the laptop or phone camera
         found = [(c["index"], c["name"]) for c in named if not c["extra"]]
@@ -957,11 +1003,13 @@ def resolve_camera_pair(
         if picked - {i for i, _ in found}:
             found = [(c["index"], c["name"]) for c in named]  # chosen on purpose
     else:
-        found = list_cameras(max_index)
+        no_picture: list[tuple[int, str]] = []
+        found = list_cameras(max_index, silent=no_picture)
         # A laptop webcam rarely has the goal cameras' exact picture size
         want = f"{DEFAULT_CAM_W}×{DEFAULT_CAM_H}"
         match = [f for f in found if f[1] == want]
-        if saved is None and match:
+        silent = [i for i, size in no_picture if size == want]
+        if match and not set(saved or (None,)) <= {i for i, _ in found}:
             found = match  # even if only one: never pair it with the webcam
     if not found:
         raise RuntimeError(
@@ -973,12 +1021,12 @@ def resolve_camera_pair(
     if left is not None:
         others = [i for i in live if i != left]
         if not others:
-            raise RuntimeError(f"Only camera {left} found — need two cameras.")
+            raise OnlyOneCamera(f"Only camera {left} found — need two cameras.", left, silent)
         return left, others[0]
     if right is not None:
         others = [i for i in live if i != right]
         if not others:
-            raise RuntimeError(f"Only camera {right} found — need two cameras.")
+            raise OnlyOneCamera(f"Only camera {right} found — need two cameras.", right, silent)
         return others[0], right
 
     if saved is not None:
@@ -989,8 +1037,14 @@ def resolve_camera_pair(
         print(f"  Saved pair L={sl} R={sr} not both available — auto-picking")
 
     if len(live) < 2:
-        raise RuntimeError(
-            f"Only found one camera ({found[0][1]}). Plug in both USB cameras."
+        if not named and found[0][1] != want and live[0] not in (saved or ()):
+            raise RuntimeError(
+                f"No goal camera found, only one at {found[0][1]} that looks like the "
+                "laptop's own. Check the USB cables."
+            )
+        raise OnlyOneCamera(
+            f"Only found one camera ({found[0][1]}). Plug in both USB cameras.",
+            live[0], silent,
         )
     print(f"  Auto pair L={live[0]} R={live[1]}")
     return live[0], live[1]

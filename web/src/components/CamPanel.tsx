@@ -1,11 +1,23 @@
 import { useEffect, useState } from "react";
 
+function CamError({ text }: { text: string }) {
+  return (
+    <div
+      role="alert"
+      className="flex h-full w-full items-center justify-center px-6 text-center text-sm text-coral-bad"
+    >
+      <span className="max-w-xs">{text}</span>
+    </div>
+  );
+}
+
 export function CamPanel({
   label,
   src,
   active,
   onClickFrame,
   emptyText,
+  error,
   fill,
   onAspect,
 }: {
@@ -14,6 +26,8 @@ export function CamPanel({
   active?: boolean;
   onClickFrame?: (x: number, y: number, viewW: number, viewH: number) => void;
   emptyText?: string;
+  /** What's wrong with this camera; shown instead of its last picture. */
+  error?: string;
   /** Fill parent height (Live/replay). Never crops — letterboxes if needed. */
   fill?: boolean;
   /** Width / height of the picture, whenever one loads. */
@@ -37,7 +51,9 @@ export function CamPanel({
         <div className="pointer-events-none absolute left-1.5 top-1.5 z-10 bg-black/70 px-1.5 py-0.5 font-mono text-[10px] font-semibold tracking-widest text-mist-300">
           {label}
         </div>
-        {display ? (
+        {error ? (
+          <CamError text={error} />
+        ) : display ? (
           <img
             src={display}
             alt={label}
@@ -68,7 +84,9 @@ export function CamPanel({
       <div className="pointer-events-none absolute left-1.5 top-1.5 z-10 bg-black/70 px-1.5 py-0.5 font-mono text-[10px] font-semibold tracking-widest text-mist-300">
         {label}
       </div>
-      {display ? (
+      {error ? (
+        <CamError text={error} />
+      ) : display ? (
         <img
           src={display}
           alt={label}

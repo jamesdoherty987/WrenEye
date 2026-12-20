@@ -141,7 +141,7 @@ class SourceBody(BaseModel):
 
 @app.post("/api/source")
 def set_source(body: SourceBody):
-    cameras = None if body.left is None or body.right is None else (body.left, body.right)
+    cameras = None if body.left is None and body.right is None else (body.left, body.right)
     state = SESSION.set_source(body.mode, body.demo, cameras)
     return _ok(state)
 

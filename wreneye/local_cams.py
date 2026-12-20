@@ -24,6 +24,27 @@ from wreneye.sky_motion import SkyMotionDetector, is_significant_motion
 
 REOPEN_EVERY_S = 3.0
 FIRST_FRAME_S = 6.0
+OPEN_FRAME_S = 3.0  # a working camera sends its first picture well within this
+SIDES = ("left", "right")
+# Opening a silent camera can take ten seconds and can't be interrupted
+_reopening: set[threading.Thread] = set()
+
+
+def find_cameras() -> tuple[int | str | None, int | str | None, str | None]:
+    """
+    (left, right, side with no picture). With only one working camera it keeps
+    the side it had last time; the other is None if nothing is plugged in there.
+    """
+    try:
+        return (*plane.resolve_camera_pair(None, None), None)
+    except plane.OnlyOneCamera as exc:
+        other = exc.silent[0] if exc.silent else None
+        side = plane.saved_side(exc.live)
+        if side is None:  # same order as when both work: lower number is left
+            side = "right" if other is not None and other < exc.live else "left"
+        if side == "left":
+            return exc.live, other, "right"
+        return other, exc.live, "left"
 
 
 def _pack(frame: np.ndarray) -> np.ndarray:
@@ -145,31 +166,42 @@ class CameraPair:
 
     def __init__(
         self,
-        left: int | str,
-        right: int | str,
+        left: int | str | None,
+        right: int | str | None,
         settings: AppSettings,
         *,
+        dead: str | None = None,
         on_clip: Callable[[Clip], None],
         on_status: Callable[[], None],
     ) -> None:
-        self.specs: list[int | str] = [left, right]
+        """
+        One camera is enough to start: the other side shows its problem and is
+        retried. `dead`: the side already known to give no picture.
+        """
+        self.specs: list[int | str | None] = [left, right]
         self._fps = float(settings.record_fps)
+        self._dead = dead
         self._size = (int(settings.capture_width), int(settings.capture_height))
         self._uids = {c["index"]: c["uid"] for c in plane.named_cameras()}
         self._on_clip = on_clip
         self._on_status = on_status
         self._lock = threading.Lock()
-        self._latest: tuple[np.ndarray, np.ndarray] | None = None
+        self._latest: tuple[np.ndarray | None, np.ndarray | None] | None = None
         self._seq = 0
         self._stop = threading.Event()
-        self._reopened = [0.0, 0.0]
+        self._retry_at = [0.0, 0.0]
+        self._tries = [0, 0]
+        self._retrying: list[threading.Thread | None] = [None, None]
         self.watcher = ShotWatcher(settings)
         self.armed = False
         self._arm_reset = False
         self._new_frame = threading.Event()
         self._pair_times: deque[float] = deque(maxlen=60)
         self.problem = ""  # shown to the operator, e.g. a camera was unplugged
+        self.problems = ["", ""]  # the same per side, shown in place of its picture
 
+        for thread in list(_reopening):  # may still hold a camera we need
+            thread.join(timeout=15.0)
         try:
             self._start_readers()
         except RuntimeError:
@@ -182,28 +214,44 @@ class CameraPair:
         self._thread.start()
 
     def _start_readers(self) -> None:
-        caps: list[cv2.VideoCapture] = []
-        try:
-            for spec in self.specs:
-                caps.append(self._open(spec))
-        except Exception:
-            for cap in caps:
-                cap.release()
-            raise
+        caps: list[cv2.VideoCapture | None] = [None, None]
+        failed: Exception | None = None
+        for i, spec in enumerate(self.specs):
+            if spec is None or SIDES[i] == self._dead:
+                continue
+            try:
+                caps[i] = self._open(spec, self._fps)
+            except RuntimeError as exc:
+                failed = exc
+        if caps == [None, None]:
+            raise failed or RuntimeError("No camera to open.")
         self._readers = [
             plane.LatestFrameCam(cap, side, rest_s=0.0, on_frame=self._new_frame)
-            for cap, side in zip(caps, ("left", "right"))
+            for cap, side in zip(caps, SIDES)
         ]
+        for i, cap in enumerate(caps):
+            if cap is None:
+                self.problems[i] = self._describe(i)
         try:
             self._wait_first_frames()
         except Exception:
             self._release()
             raise
 
-    def _open(self, spec: int | str) -> cv2.VideoCapture:
+    def _open(self, spec: int | str, fps: float) -> cv2.VideoCapture:
         cap = plane.open_one_camera(
-            spec, width=self._size[0], height=self._size[1], fps=self._fps,
+            spec, width=self._size[0], height=self._size[1], fps=fps,
         )
+        # Windows opens a camera with a bad cable and then hands out black pictures
+        deadline = time.perf_counter() + OPEN_FRAME_S
+        while True:
+            ok, frame = cap.read()
+            if ok and frame is not None and frame.any():
+                break
+            if time.perf_counter() > deadline:
+                cap.release()
+                raise RuntimeError(f"No picture from camera {spec}.")
+            time.sleep(0.01)
         try:
             prefer_short_shutter(cap)
         except Exception:  # noqa: BLE001 - not every driver lets us set exposure
@@ -213,13 +261,11 @@ class CameraPair:
     def _wait_first_frames(self) -> None:
         deadline = time.time() + FIRST_FRAME_S
         while True:
-            ok = [r.read_ts(retries=1)[0] for r in self._readers]
+            ok = [r.cap is None or r.read_ts(retries=1)[0] for r in self._readers]
             if all(ok):
                 return
             if time.time() > deadline:
-                dead = " and ".join(
-                    side for side, good in zip(("left", "right"), ok) if not good
-                )
+                dead = " and ".join(side for side, good in zip(SIDES, ok) if not good)
                 raise RuntimeError(
                     f"No picture from the {dead} camera. Plug each camera into its own "
                     "USB port (not both into one hub) and try again."
@@ -228,8 +274,9 @@ class CameraPair:
 
     # -- used by the session --
     # The pictures are shared with the recorder: copy before drawing on them
-    def latest(self) -> tuple[int, np.ndarray, np.ndarray] | None:
-        """(number, left, right); the number changes when there is a new pair."""
+    def latest(self) -> tuple[int, np.ndarray | None, np.ndarray | None] | None:
+        """(number, left, right); the number changes when there is a new pair.
+        A side with no working camera is None."""
         with self._lock:
             return None if self._latest is None else (self._seq, *self._latest)
 
@@ -254,7 +301,8 @@ class CameraPair:
         return "Watching for the ball" if self.watcher.ready else "Getting ready…"
 
     def close(self) -> None:
-        self._stop.set()
+        with self._lock:  # a retry must not attach its camera after this
+            self._stop.set()
         if self._thread is not threading.current_thread():
             self._thread.join(timeout=2.0)
         self._release()
@@ -266,24 +314,57 @@ class CameraPair:
     # -- camera thread --
     def _current_spec(self, i: int) -> int | str | None:
         """Today's number for this USB port (Macs renumber when one is unplugged)."""
+        if self.specs[i] is None:  # take a newly plugged in one, where we can tell
+            other = self._uids.get(self.specs[1 - i])
+            return next(
+                (c["index"] for c in plane.named_cameras() if not c["extra"] and c["uid"] != other),
+                None,
+            )
         uid = self._uids.get(self.specs[i])
         if uid is None:
             return self.specs[i]
         return next((c["index"] for c in plane.named_cameras() if c["uid"] == uid), None)
 
+    def _describe(self, i: int) -> str:
+        side = SIDES[i].capitalize()
+        if self.specs[i] is None:
+            return f"{side} camera not found. Plug it in, then turn the cameras on again."
+        return f"No picture from the {SIDES[i]} camera. Check its USB cable."
+
+    def _retry(self, i: int) -> None:
+        """Try a lost camera again, on its own thread so the other keeps running."""
+        thread = self._retrying[i]
+        if (thread is not None and thread.is_alive()) or time.time() < self._retry_at[i]:
+            return
+        thread = threading.Thread(
+            target=self._reopen, args=(i,), name=f"wreneye-reopen-{SIDES[i]}", daemon=True,
+        )
+        self._retrying[i] = thread
+        _reopening.add(thread)
+        thread.start()
+
     def _reopen(self, i: int) -> None:
-        now = time.time()
-        if now - self._reopened[i] < REOPEN_EVERY_S:
-            return
-        self._reopened[i] = now
-        self._readers[i].drop_capture()  # a device can't be opened twice
-        spec = self._current_spec(i)
-        if spec is None:
-            return
         try:
-            self._readers[i].replace_capture(self._open(spec))
+            self._readers[i].drop_capture()  # a device can't be opened twice
+            spec = self._current_spec(i)
+            if spec is None or self._stop.is_set():
+                return
+            self._tries[i] += 1
+            # Every other try lets the camera choose its speed: ours may be too
+            # fast for this USB port or driver
+            cap = self._open(spec, self._fps if self._tries[i] % 2 == 0 else 0.0)
+            with self._lock:
+                stopped = self._stop.is_set()
+                if not stopped:
+                    self._tries[i] = 0
+                    self._readers[i].replace_capture(cap)
+            if stopped:
+                cap.release()
         except RuntimeError:
             pass  # still unplugged; try again shortly
+        finally:
+            self._retry_at[i] = time.time() + REOPEN_EVERY_S
+            _reopening.discard(threading.current_thread())
 
     def _loop(self) -> None:
         seen = [0, 0]
@@ -296,37 +377,40 @@ class CameraPair:
                 self._arm_reset = False
                 self.watcher.reset()
 
-            stale = [
-                r.is_stale() or r.cap is None or self.problem and not r.read_ts(retries=1)[0]
-                for r in self._readers
+            lost = [
+                r.cap is None or r.is_stale() or bool(p) and not r.read_ts(retries=1)[0]
+                for r, p in zip(self._readers, self.problems)
             ]
-            if any(stale):
-                names = [side for side, bad in zip(("Left", "Right"), stale) if bad]
-                self.problem = f"{' and '.join(names)} camera lost. Check the USB cable."
+            self.problems = [self._describe(i) if bad else "" for i, bad in enumerate(lost)]
+            self.problem = " ".join(p for p in self.problems if p)
+            if any(lost):
                 self.watcher.reset()
-                for i, bad in enumerate(stale):
-                    if bad:
-                        self._reopen(i)
-            else:
-                self.problem = ""
+                for i, bad in enumerate(lost):
+                    # Just reopened: give it time to send its first picture
+                    if bad and (self._readers[i].cap is None or self._readers[i].is_stale()):
+                        self._retry(i)
 
             seqs = [r.frame_seq() for r in self._readers]
             if (
-                not any(stale)
-                and all(a != b for a, b in zip(seqs, seen))
+                not all(lost)
+                and all(bad or a != b for bad, a, b in zip(lost, seqs, seen))
                 and time.perf_counter() - last_pair >= min_gap
             ):
                 (ok_l, raw_l, t_l), (ok_r, raw_r, t_r) = (
-                    r.read_ts(retries=1, copy=False) for r in self._readers
+                    (False, None, 0.0) if bad else r.read_ts(retries=1, copy=False)
+                    for r, bad in zip(self._readers, lost)
                 )
-                if ok_l and ok_r:
+                if (ok_l or lost[0]) and (ok_r or lost[1]):
                     seen = seqs
                     last_pair = time.perf_counter()
                     self._pair_times.append(last_pair)
                     with self._lock:
                         self._latest = (raw_l, raw_r)
                         self._seq += 1
-                    if self.armed and abs(t_l - t_r) <= plane.MAX_PAIR_SKEW_S:
+                    if (
+                        self.armed and ok_l and ok_r
+                        and abs(t_l - t_r) <= plane.MAX_PAIR_SKEW_S
+                    ):
                         clip = self.watcher.feed(t_l, t_r, raw_l, raw_r)
                         if clip is not None:
                             self._on_clip(clip)
@@ -335,7 +419,7 @@ class CameraPair:
             if status != last_status:
                 last_status = status
                 self._on_status()
-            if any(stale):
+            if all(lost):
                 self._stop.wait(0.2)
             else:
                 self._new_frame.wait(0.2)
