@@ -81,6 +81,9 @@ ROI_MAX = 4
 MOTION_BACKFILL_GATE_PX = 95.0
 # How many top dets per side to try for stereo pairing
 STEREO_CAND_TOP = 4
+# A sure ball away from a young, unsure track: that track was a shadow or similar
+TAKEOVER_CONF = 0.7
+TAKEOVER_MARGIN = 0.2
 # If last stereo hits approach Z=0 but never sample through, extrapolate Call
 APPROACH_Z_MAX_M = 0.35
 APPROACH_EXTRAP_T_MAX = 2.5
@@ -1787,12 +1790,11 @@ def decide_from_dets(
                 i_a=cross_i_a, i_b=mark_i,
                 z_a=cross_z_a, z_b=cross_z_b, z_plane=plane_z,
             )
-            if not cross_z_a > plane_z >= cross_z_b:
-                # The cams never caught it either side of the line, so there is
-                # no box to mark: show the worked-out 3D point instead
-                at = (crossing[0], crossing[1], crossing[2] + z_shift)
-                uv_l = _project_xyz_uv(at, P1) or uv_l
-                uv_r = _project_xyz_uv(at, P2) or uv_r
+            # Between two pictures the ball doesn't move evenly on screen, so a
+            # straight line between its boxes lands short: use the 3D point
+            at = (crossing[0], crossing[1], crossing[2] + z_shift)
+            uv_l = _project_xyz_uv(at, P1) or uv_l
+            uv_r = _project_xyz_uv(at, P2) or uv_r
         else:
             uv_l = uv_r = None
 
@@ -3145,6 +3147,23 @@ def _score_stereo_pair(
     )
 
 
+def _wrong_start(track: _BallSideTrack, cands: list, motion, pred, radius: float) -> bool:
+    """
+    True when a track not yet confirmed follows something weak while the model is
+    sure of a moving ball out of its reach (it locked on before the ball came in).
+    """
+    if track.confirmed or not track.active or pred is None:
+        return False
+    near, far = float(track.last[2]), 0.0
+    for det in cands:
+        conf = float(det[2])
+        if math.hypot(float(det[0]) - pred[0], float(det[1]) - pred[1]) <= radius:
+            near = max(near, conf)
+        elif _motion_overlap_det(det, motion) >= OFFLINE_MOTION_OVERLAP:
+            far = max(far, conf)
+    return far >= TAKEOVER_CONF and far >= near + TAKEOVER_MARGIN
+
+
 def _pick_stereo_pair(
     cands_l: list,
     cands_r: list,
@@ -3425,6 +3444,12 @@ def track_clip_quality(
         full_l, full_r = full_yolo.get(frame_i_prog)
         cands_l.extend(full_l)
         cands_r.extend(full_r)
+        if _wrong_start(track_l, cands_l, res_l, pred_l, rad_l):
+            track_l.reset()
+            pred_l, rad_l = track_l.begin_frame()
+        if _wrong_start(track_r, cands_r, res_r, pred_r, rad_r):
+            track_r.reset()
+            pred_r, rad_r = track_r.begin_frame()
 
         pick_l, pick_r, stereo_ok = _pick_stereo_pair(
             cands_l, cands_r, res_l, res_r,

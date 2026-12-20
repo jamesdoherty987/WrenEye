@@ -10,9 +10,13 @@ Wreneye web UI entry point.
 from __future__ import annotations
 
 import argparse
+import shutil
 import socket
 import subprocess
 import sys
+from pathlib import Path
+
+WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 
 
 def _pids_listening_on_port(port: int) -> list[int]:
@@ -87,6 +91,34 @@ def _force_free_port(port: int) -> None:
                 ["kill", "-9", str(proc_id)],
                 check=False, capture_output=True,
             )
+
+
+def _web_page_outdated() -> bool:
+    """True when web/dist is missing or older than the code it is built from."""
+    built = WEB_DIR / "dist" / "index.html"
+    if not built.is_file():
+        return True
+    sources = [p for p in (WEB_DIR / "src").rglob("*") if p.is_file()]
+    sources += [p for p in WEB_DIR.iterdir() if p.suffix in (".html", ".js", ".ts", ".json")]
+    return max(p.stat().st_mtime for p in sources) > built.stat().st_mtime
+
+
+def _build_web_page() -> None:
+    """web/dist isn't in git, so after a pull it would still be the old page."""
+    if not _web_page_outdated():
+        return
+    npm = shutil.which("npm")
+    if npm is None:
+        print("  ! The web page is out of date and npm isn't installed: new features won't show.")
+        return
+    print("  Web page is out of date, rebuilding…")
+    steps = [["run", "build"]]
+    if not (WEB_DIR / "node_modules").is_dir():
+        steps.insert(0, ["install"])
+    for step in steps:
+        if subprocess.run([npm, *step], cwd=WEB_DIR, check=False).returncode != 0:
+            print("  ! Rebuild failed (see above): the old page will be shown.")
+            return
 
 
 def _ask_for_camera() -> None:
@@ -171,6 +203,7 @@ def main(argv: list[str] | None = None) -> int:
                 )
             return 1
 
+    _build_web_page()
     _ask_for_camera()
     print(f"  Wreneye web → http://{args.host}:{args.port}")
     print("  Dev UI: cd web && npm run dev  (proxies /api + /ws here)")

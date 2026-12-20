@@ -415,6 +415,8 @@ def open_camera(
             return cap
         cap.release()
         last_err = f"Camera {index} via {name}: no valid frames at MJPG {w}×{h_cap}."
+        if backend == cv2.CAP_DSHOW:
+            break  # plugged in but silent (bad cable): MSMF would hang for minutes
     if mac_camera_access() != "ok":
         last_err = CAMERA_DENIED_HINT
     raise RuntimeError(last_err)
@@ -959,8 +961,8 @@ def resolve_camera_pair(
         # A laptop webcam rarely has the goal cameras' exact picture size
         want = f"{DEFAULT_CAM_W}×{DEFAULT_CAM_H}"
         match = [f for f in found if f[1] == want]
-        if saved is None and len(match) >= 2:
-            found = match
+        if saved is None and match:
+            found = match  # even if only one: never pair it with the webcam
     if not found:
         raise RuntimeError(
             "No cameras found. Plug in both USB cams and retry, or pass --left/--right."

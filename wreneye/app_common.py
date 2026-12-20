@@ -593,6 +593,25 @@ def advance_replay_clock(
     return idx, auto, last
 
 
+def _crossing_marks(result, i: int) -> tuple:
+    """
+    (left, right) green mark for replay frame i, each (u, v, ball radius px) or
+    None. Up from the crossing to the end.
+    """
+    at = getattr(result, "crossing_frame_i", None)
+    if at is None or i < int(at):
+        return None, None
+    # The crossing usually falls between two pictures: average the ball's size
+    around = (getattr(result, "dets", None) or [])[max(0, int(at) - 1):int(at) + 1]
+    marks = []
+    for side in "lr":
+        uv = getattr(result, f"crossing_uv_{side}", None)
+        boxes = [d[3] for d in (getattr(fd, f"det_{side}", None) for fd in around) if d is not None]
+        r = sum(max(b[2] - b[0], b[3] - b[1]) for b in boxes) / (2 * len(boxes)) if boxes else 0.0
+        marks.append(None if uv is None else (uv[0], uv[1], float(r)))
+    return marks[0], marks[1]
+
+
 def build_replay_sbs_cache(
     result,
     *,
@@ -624,9 +643,6 @@ def build_replay_sbs_cache(
     planes_baked = bool(getattr(result, "planes_baked", False))
     uv_l = getattr(result, "frame_uv_l", None)
     uv_r = getattr(result, "frame_uv_r", None)
-    cross_l = getattr(result, "crossing_uv_l", None)
-    cross_r = getattr(result, "crossing_uv_r", None)
-    cross_fi = getattr(result, "crossing_frame_i", None)
     out: list[np.ndarray] = []
     for i in range(n):
         fl = frames_l[i].copy()
@@ -649,11 +665,9 @@ def build_replay_sbs_cache(
             det_l = getattr(fd, "det_l", None)
             det_r = getattr(fd, "det_r", None)
 
-        # Green mark + XYZ whenever both cams have a yellow box (any conf).
+        # XYZ whenever both cams have a yellow box (any conf)
         both = det_l is not None and det_r is not None
-        near_cross = cross_fi is not None and abs(int(i) - int(cross_fi)) <= 2
-        show_l = cross_l if (both and near_cross) else None
-        show_r = cross_r if (both and near_cross) else None
+        show_l, show_r = _crossing_marks(result, i)
         ui.paint_triangulation_trail(
             fl, uv_l, i, crossing_uv=show_l,
             endpoint_uv=ui._det_center_uv(det_l),
@@ -685,7 +699,6 @@ def bake_replay_overlays(
     result.frames_*_clean.
     """
     from wreneye import ui
-    from wreneye.event_pipeline import TUNED_FPS
 
     src_l = list(getattr(result, "frames_l_clean", None) or getattr(result, "frames_l", None) or [])
     src_r = list(getattr(result, "frames_r_clean", None) or getattr(result, "frames_r", None) or [])
@@ -696,13 +709,8 @@ def bake_replay_overlays(
     dets = list(getattr(result, "dets", None) or [])
     uv_l = getattr(result, "frame_uv_l", None)
     uv_r = getattr(result, "frame_uv_r", None)
-    cross_l = getattr(result, "crossing_uv_l", None)
-    cross_r = getattr(result, "crossing_uv_r", None)
-    cross_fi = getattr(result, "crossing_frame_i", None)
     frame_xyz = list(getattr(result, "frame_xyz", None) or [])
     planes_baked = bool(getattr(result, "planes_baked", False))
-    # Green mark stays up for the same time whatever the frame rate
-    mark_for = max(2, round(2 * float(getattr(result, "clip_fps", 0.0) or 0.0) / TUNED_FPS))
 
     out_l: list[np.ndarray] = []
     out_r: list[np.ndarray] = []
@@ -728,11 +736,9 @@ def bake_replay_overlays(
             fd = dets[i]
             det_l = getattr(fd, "det_l", None)
             det_r = getattr(fd, "det_r", None)
-        # Green mark + XYZ whenever both cams have a yellow box
+        # XYZ whenever both cams have a yellow box
         both = det_l is not None and det_r is not None
-        near_cross = cross_fi is not None and abs(int(i) - int(cross_fi)) <= mark_for
-        show_l = cross_l if (both and near_cross) else None
-        show_r = cross_r if (both and near_cross) else None
+        show_l, show_r = _crossing_marks(result, i)
         ui.paint_triangulation_trail(
             fl, uv_l, i, crossing_uv=show_l,
             endpoint_uv=ui._det_center_uv(det_l),

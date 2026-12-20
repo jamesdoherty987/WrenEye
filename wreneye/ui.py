@@ -244,7 +244,7 @@ def paint_triangulation_trail(
     frame_uvs: list | None,
     frame_i: int,
     *,
-    crossing_uv: tuple[float, float] | None = None,
+    crossing_uv: tuple[float, float, float] | None = None,
     endpoint_uv: tuple[float, float] | None = None,
     color: tuple[int, int, int] = (0, 220, 255),
     crossing_color: tuple[int, int, int] = (0, 255, 80),
@@ -255,6 +255,8 @@ def paint_triangulation_trail(
     UVs are decide-time yellow-box centres. Smooth curve still passes through
     each centre; current-frame tip is forced to `endpoint_uv` (box centre)
     whenever a detection exists — including wall bounces / big jumps.
+
+    crossing_uv: (u, v, ball radius px) where the ball met the goal line.
     """
     if img is None:
         return
@@ -316,12 +318,17 @@ def paint_triangulation_trail(
     if crossing_uv is not None:
         try:
             cx, cy = int(round(crossing_uv[0])), int(round(crossing_uv[1]))
-            cv2.drawMarker(
-                img, (cx, cy), crossing_color,
-                markerType=cv2.MARKER_CROSS, markerSize=18, thickness=2,
-                line_type=cv2.LINE_AA,
-            )
-            cv2.circle(img, (cx, cy), 8, crossing_color, 2, cv2.LINE_AA)
+            # Sized from the picture: replays are shown at about a third of full size
+            r = max(8, round(0.022 * min(img.shape[:2])))
+            ball_r = int(round(crossing_uv[2]))
+            for colour, thick in (((0, 0, 0), 6), (crossing_color, 3)):
+                cv2.drawMarker(
+                    img, (cx, cy), colour,
+                    markerType=cv2.MARKER_CROSS, markerSize=3 * r, thickness=thick,
+                    line_type=cv2.LINE_AA,
+                )
+                # Outline of the ball as it crossed, when no picture caught it there
+                cv2.circle(img, (cx, cy), max(r, ball_r), colour, thick, cv2.LINE_AA)
         except (TypeError, ValueError, IndexError):
             return
 

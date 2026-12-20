@@ -172,6 +172,8 @@ class WebSession:
 
         self._cap_l: cv2.VideoCapture | None = None
         self._cap_r: cv2.VideoCapture | None = None
+        # Held to read or release the demo videos: doing both at once kills the process
+        self._cap_lock = threading.Lock()
         self._frame_l: np.ndarray | None = None
         self._raw_pair: tuple[np.ndarray, np.ndarray] | None = None
         self._frame_r: np.ndarray | None = None
@@ -389,12 +391,13 @@ class WebSession:
             self._watch_id += 1
             self._frame_l = self._frame_r = self._raw_pair = None
             self._jpeg_l = self._jpeg_r = b""
-        for cap in caps:
-            if cap is not None:
-                try:
-                    cap.release()
-                except Exception:  # noqa: BLE001
-                    pass
+        with self._cap_lock:
+            for cap in caps:
+                if cap is not None:
+                    try:
+                        cap.release()
+                    except Exception:  # noqa: BLE001
+                        pass
         if cams is not None:
             cams.close()
 
@@ -507,15 +510,18 @@ class WebSession:
                 fl = cam_orient.orient_side(pair[1], "left", orient)
                 fr = cam_orient.orient_side(pair[2], "right", orient)
         elif cap_l is not None and cap_r is not None:
-            ok_l, raw_l = cap_l.read()
-            ok_r, raw_r = cap_r.read()
-            if mode == "demo":
-                if not ok_l or raw_l is None:
-                    cap_l.set(cv2.CAP_PROP_POS_FRAMES, 0)
-                    ok_l, raw_l = cap_l.read()
-                if not ok_r or raw_r is None:
-                    cap_r.set(cv2.CAP_PROP_POS_FRAMES, 0)
-                    ok_r, raw_r = cap_r.read()
+            with self._cap_lock:
+                if cap_l is not self._cap_l or cap_r is not self._cap_r:
+                    return  # closed or switched meanwhile
+                ok_l, raw_l = cap_l.read()
+                ok_r, raw_r = cap_r.read()
+                if mode == "demo":
+                    if not ok_l or raw_l is None:
+                        cap_l.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                        ok_l, raw_l = cap_l.read()
+                    if not ok_r or raw_r is None:
+                        cap_r.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                        ok_r, raw_r = cap_r.read()
             if ok_l and ok_r and raw_l is not None and raw_r is not None:
                 fl = cam_orient.orient_side(raw_l, "left", orient)
                 fr = cam_orient.orient_side(raw_r, "right", orient)

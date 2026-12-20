@@ -42,7 +42,7 @@ npm run dev
 # open http://127.0.0.1:5173
 ```
 
-Production: `cd web && npm run build`, then `python -m wreneye.web` also serves `web/dist`.
+Production: `python -m wreneye.web` also serves the built page, and rebuilds it first when the code in `web/` is newer (needs npm).
 
 **Day-to-day testing:** Live → **Demo** → pick clip → **Play demo** → **Keep replay** or Discard → Next demo.  
 

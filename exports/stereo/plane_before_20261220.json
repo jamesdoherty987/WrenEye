@@ -1,0 +1,99 @@
+{
+  "baseline_m": 1.0,
+  "cam_behind_post_m": 0.02,
+  "h_angle_deg": 90.0,
+  "h_left_deg": 90.0,
+  "h_right_deg": -90.0,
+  "v_angle_deg": 60.0,
+  "v_left_deg": 60.0,
+  "v_right_deg": 60.0,
+  "roll_left_deg": 0.0,
+  "roll_right_deg": 0.0,
+  "overlay_snap_left": [
+    [
+      0.27733618898299645,
+      0.0742474836647392,
+      232.3307445375278
+    ],
+    [
+      -0.0742474836647392,
+      0.27733618898299645,
+      1235.1308451306677
+    ]
+  ],
+  "overlay_snap_right": [
+    [
+      0.27733618898299645,
+      -0.09608497886025077,
+      225.54582776703788
+    ],
+    [
+      0.09608497886025077,
+      0.27733618898299645,
+      1180.9978601206717
+    ]
+  ],
+  "extend_up_m": 3.0,
+  "focal_px": 913.3903073598048,
+  "image_width": 800,
+  "image_height": 1280,
+  "cameras_sideways": true,
+  "rotate_deg": 270,
+  "flip_ud": false,
+  "left_index": null,
+  "right_index": null,
+  "plane": {
+    "origin": "midpoint of crossbar on the goal plane",
+    "equation": "Z = 0 (goal plane / posts / crossbar)",
+    "cameras_z": -0.02,
+    "left_post_x": -0.5,
+    "right_post_x": 0.5,
+    "crossbar_y": 0.0,
+    "posts_infinite": true,
+    "aligned_from_clicks": true,
+    "note": "Y > 0 is above the bar; Z > 0 is into the field; cameras at Z = \u2212behind. baseline_m is always tape/config; Align only sets overlay snaps."
+  },
+  "clicks": {
+    "far_left": [
+      [
+        356,
+        1253
+      ],
+      [
+        288,
+        999
+      ]
+    ],
+    "far_right": [
+      [
+        320,
+        1267
+      ],
+      [
+        408,
+        1013
+      ]
+    ],
+    "near_left": [
+      [
+        496,
+        7
+      ],
+      [
+        142,
+        186
+      ]
+    ],
+    "near_right": [
+      [
+        579,
+        18
+      ],
+      [
+        662,
+        152
+      ]
+    ]
+  },
+  "camera": "B0332 + LN013 NOIR"
+}
