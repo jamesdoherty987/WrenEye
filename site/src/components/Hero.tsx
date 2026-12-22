@@ -6,6 +6,9 @@ export function Hero() {
     <section className="pt-32 pb-16 sm:pt-40 sm:pb-24">
       <div className="mx-auto max-w-6xl px-5 sm:px-8">
         <h1 className="hero-in display text-[clamp(34px,5.6vw,72px)]">
+          <span className="mb-5 block text-[13px] font-semibold tracking-[0.14em] text-white/50 uppercase sm:text-[14px]">
+            WrenEye · Score detection for GAA clubs
+          </span>
           Point or wide?
           <br />
           <span className="text-pitch">Know for sure.</span>
