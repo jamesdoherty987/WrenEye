@@ -1,0 +1,33 @@
+export const CONTACT_EMAIL = "jkdoherty123@gmail.com";
+export const CONTACT_HREF = `mailto:${CONTACT_EMAIL}?subject=${encodeURIComponent("WrenEye")}`;
+
+export const FAQ: { q: string; a: string }[] = [
+  {
+    q: "How is it different from Hawk-Eye?",
+    a: "Hawk-Eye is permanent stadium equipment, so only a handful of major grounds have it. WrenEye does the same job, calling points and wides by camera, at a size and price a club can afford.",
+  },
+  {
+    q: "Does it replace the umpires?",
+    a: "No. It gives the referee and umpires a clear answer and a replay to check against. The decision stays with them.",
+  },
+  {
+    q: "What does a club need?",
+    a: "Just WrenEye. The cameras fit onto the posts you already have, and nothing is dug, wired or built at the ground.",
+  },
+  {
+    q: "Where do the calls show up?",
+    a: "On a screen at the sideline for the officials, with the replay ready to watch.",
+  },
+  {
+    q: "Does it need Wi-Fi or mobile signal?",
+    a: "No. WrenEye works entirely on its own, so it calls a score the same way at any ground.",
+  },
+  {
+    q: "How fast is a call?",
+    a: "Around ten seconds after the ball crosses the line.",
+  },
+  {
+    q: "Which codes does it cover?",
+    a: "Gaelic football now. Hurling and camogie are next.",
+  },
+];

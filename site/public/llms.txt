@@ -1,0 +1,8 @@
+# WrenEye
+
+> A smaller, cheaper alternative to Hawk-Eye for GAA club grounds. Not affiliated with Hawk-Eye Innovations.
+
+WrenEye puts two compact cameras on the goalposts and calls every shot at goal: Point, Wide, Off the post, or Still in play. The call reaches a screen at the sideline around ten seconds after the ball crosses, with a replay and to-scale plan, side and end views of the ball's flight. It needs no Wi-Fi or mobile signal and nothing is built at the ground. It covers Gaelic football now, with hurling and camogie next.
+
+- Website: https://wreneye.com/
+- Contact: jkdoherty123@gmail.com
