@@ -3,15 +3,20 @@
 from __future__ import annotations
 
 import json
+import math
+import os
 import subprocess
 import sys
 import threading
 import time
+from collections import OrderedDict
 from pathlib import Path
 from typing import Any
 
 import cv2
 import numpy as np
+
+from wreneye.fsio import is_inside, set_aside_broken, write_json_atomic
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DATA_ROOT = PROJECT_ROOT / "dataset" / "football"
@@ -30,9 +35,13 @@ SAMPLES_DIR = PROJECT_ROOT / "samples"
 CLASS_ID = 0
 JPEG_QUALITY = 92
 
-_lock = threading.Lock()
-_caps: dict[str, cv2.VideoCapture] = {}
+MAX_OPEN_VIDEOS = 3  # an open video holds memory and, on Windows, locks its file
+
+_lock = threading.Lock()  # guards _caps and every read from them
+_annot_lock = threading.RLock()  # held from reading an annotation file to saving it
+_caps: OrderedDict[str, cv2.VideoCapture] = OrderedDict()
 _meta_cache: dict[str, dict[str, Any]] = {}
+_train_lock = threading.Lock()
 _train_proc: subprocess.Popen | None = None
 _train_log: list[str] = []
 _train_started = 0.0
@@ -77,19 +86,19 @@ def _video_path(video_id: str) -> Path:
             raise ValueError("Invalid saved clip id")
         folder = parts[1]
         path = (SAVED_DIR / folder / parts[2]).resolve()
-        if not str(path).startswith(str(SAVED_DIR.resolve())):
+        if not is_inside(SAVED_DIR, path):
             raise ValueError("Invalid saved path")
     elif raw.startswith("demo/"):
         rel = raw[len("demo/") :]
         path = (SAMPLES_DIR / rel).resolve()
-        if not str(path).startswith(str(SAMPLES_DIR.resolve())):
+        if not is_inside(SAMPLES_DIR, path):
             raise ValueError("Invalid demo path")
     else:
         name = Path(raw).name
         if name != raw:
             raise ValueError("Invalid video id")
         path = (VIDEOS_DIR / name).resolve()
-        if not str(path).startswith(str(VIDEOS_DIR.resolve())):
+        if not is_inside(VIDEOS_DIR, path):
             raise ValueError("Invalid video path")
 
     if not path.is_file():
@@ -123,38 +132,46 @@ def _load_annot(video_id: str) -> dict[str, Any]:
             if isinstance(data, dict):
                 data.setdefault("frames", {})
                 return data
-        except Exception:  # noqa: BLE001
-            pass
+        except ValueError:
+            # Saving over a damaged file would wipe every label in it
+            set_aside_broken(path)
     return {"video": video_id, "frames": {}}
 
 
 def _save_annot(video_id: str, data: dict[str, Any]) -> None:
-    ANNOT_DIR.mkdir(parents=True, exist_ok=True)
-    path = _annot_path(video_id)
-    path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    write_json_atomic(_annot_path(video_id), data)
 
 
-def _open_cap(video_id: str) -> tuple[cv2.VideoCapture, Path]:
+def _open_cap_locked(video_id: str) -> cv2.VideoCapture:
+    """The open video for this clip; the least recently used ones get closed."""
+    cap = _caps.get(video_id)
+    if cap is not None and cap.isOpened():
+        _caps.move_to_end(video_id)
+        return cap
     path = _video_path(video_id)
-    with _lock:
-        cap = _caps.get(video_id)
-        if cap is None or not cap.isOpened():
-            cap = cv2.VideoCapture(str(path))
-            if not cap.isOpened():
-                raise RuntimeError(f"Could not open video: {path.name}")
-            _caps[video_id] = cap
-        return cap, path
+    cap = cv2.VideoCapture(str(path))
+    if not cap.isOpened():
+        raise RuntimeError(f"Could not open video: {path.name}")
+    _caps[video_id] = cap
+    while len(_caps) > MAX_OPEN_VIDEOS:
+        _caps.popitem(last=False)[1].release()
+    return cap
 
 
 def _video_meta(video_id: str) -> dict[str, Any]:
     if video_id in _meta_cache:
         return _meta_cache[video_id]
-    cap, path = _open_cap(video_id)
-    with _lock:
+    path = _video_path(video_id)
+    cap = cv2.VideoCapture(str(path))
+    try:
+        if not cap.isOpened():
+            raise RuntimeError(f"Could not open video: {path.name}")
         n = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
         fps = float(cap.get(cv2.CAP_PROP_FPS) or 0.0)
         w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
         h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
+    finally:
+        cap.release()
     if fps <= 1:
         fps = 30.0
     meta = {
@@ -277,12 +294,13 @@ def dataset_stats() -> dict[str, Any]:
     train_imgs = list(YOLO_IMG.glob("*.jpg")) + list(YOLO_IMG.glob("*.png"))
     n_neg = 0
     n_box = 0
+    # Polled while training runs: sizes tell empty from boxed without reading files
+    sizes = {p.name[:-4]: p.stat().st_size for p in os.scandir(YOLO_LBL) if p.name.endswith(".txt")}
     for img in train_imgs:
-        lbl = YOLO_LBL / f"{img.stem}.txt"
-        if not lbl.is_file():
+        size = sizes.get(img.stem)
+        if size is None:
             continue
-        text = lbl.read_text(encoding="utf-8").strip()
-        if not text:
+        if size < 8:  # shorter than any "class cx cy w h" line
             n_neg += 1
         else:
             n_box += 1
@@ -303,9 +321,11 @@ def read_frame(video_id: str, frame_i: int) -> tuple[np.ndarray, dict[str, Any]]
     n = int(meta["n_frames"] or 0)
     if frame_i < 0 or (n and frame_i >= n):
         raise IndexError(f"Frame {frame_i} out of range (0..{max(0, n - 1)})")
-    cap, _ = _open_cap(video_id)
     with _lock:
-        cap.set(cv2.CAP_PROP_POS_FRAMES, float(frame_i))
+        cap = _open_cap_locked(video_id)
+        # Seeking decodes again from the last key frame; the next frame is free
+        if int(cap.get(cv2.CAP_PROP_POS_FRAMES)) != frame_i:
+            cap.set(cv2.CAP_PROP_POS_FRAMES, float(frame_i))
         ok, frame = cap.read()
     if not ok or frame is None:
         raise RuntimeError(f"Could not read frame {frame_i}")
@@ -414,6 +434,20 @@ def _stem_for(video_id: str, frame_i: int, kind: str) -> str:
     return f"{base}_f{frame_i:06d}"
 
 
+def _normalized_box(box: dict[str, float] | None) -> tuple[float, float, float, float]:
+    """{x, y, w, h} from the page → YOLO (centre x, centre y, w, h), kept in frame."""
+    if not box:
+        raise ValueError("Draw a box around the ball first")
+    x, y, bw, bh = (float(box.get(k, 0)) for k in ("x", "y", "w", "h"))
+    if not all(map(math.isfinite, (x, y, bw, bh))) or bw <= 0 or bh <= 0:
+        raise ValueError("Box is empty — drag around the ball")
+    x1, x2 = (max(0.0, min(1.0, v)) for v in (x, x + bw))
+    y1, y2 = (max(0.0, min(1.0, v)) for v in (y, y + bh))
+    if x2 - x1 < 0.002 or y2 - y1 < 0.002:
+        raise ValueError("Box is too small")
+    return (x1 + x2) / 2, (y1 + y2) / 2, x2 - x1, y2 - y1
+
+
 def _remove_train_files(stem: str) -> None:
     for folder in (YOLO_IMG, YOLO_LBL, RAW_DIR, NEG_DIR):
         for ext in (".jpg", ".png", ".txt"):
@@ -428,6 +462,17 @@ def label_frame(
     action: str,
     box: dict[str, float] | None = None,
 ) -> dict[str, Any]:
+    """See _label_frame_locked. One label is saved at a time."""
+    with _annot_lock:
+        return _label_frame_locked(video_id, frame_i, action, box)
+
+
+def _label_frame_locked(
+    video_id: str,
+    frame_i: int,
+    action: str,
+    box: dict[str, float] | None = None,
+) -> dict[str, Any]:
     """
     action: ball | negative | skip | clear
     box: {x, y, w, h} normalized 0–1 relative to full frame (xywh top-left).
@@ -436,8 +481,10 @@ def label_frame(
     if action not in ("ball", "negative", "skip", "clear"):
         raise ValueError("action must be ball, negative, skip, or clear")
 
+    # Check the box before touching what is saved: the old label is deleted below
+    norm = _normalized_box(box) if action == "ball" else None
     _ensure_dirs()
-    frame, prev = read_frame(video_id, frame_i)
+    frame, _info = read_frame(video_id, frame_i)
     h, w = frame.shape[:2]
     annot = _load_annot(video_id)
     frames = annot.setdefault("frames", {})
@@ -470,26 +517,8 @@ def label_frame(
         _save_annot(video_id, annot)
         return {"frame_i": frame_i, "status": "negative", "file": stem, "boxes": []}
 
-    # ball + box
-    if not box:
-        raise ValueError("Draw a box around the ball first")
-    x = float(box.get("x", 0))
-    y = float(box.get("y", 0))
-    bw = float(box.get("w", 0))
-    bh = float(box.get("h", 0))
-    if bw <= 0 or bh <= 0:
-        raise ValueError("Box is empty — drag around the ball")
-    # clamp
-    x1 = max(0.0, min(1.0, x))
-    y1 = max(0.0, min(1.0, y))
-    x2 = max(0.0, min(1.0, x + bw))
-    y2 = max(0.0, min(1.0, y + bh))
-    nw = x2 - x1
-    nh = y2 - y1
-    if nw < 0.002 or nh < 0.002:
-        raise ValueError("Box is too small")
-    cx = x1 + nw / 2
-    cy = y1 + nh / 2
+    assert norm is not None
+    cx, cy, nw, nh = norm
 
     if not cv2.imwrite(str(img_path), frame, encode_params):
         raise RuntimeError("Failed to write image")
@@ -568,11 +597,12 @@ def _materialize_labeled_frame(video_id: str, frame_i: int, entry: dict[str, Any
             )
     # Keep annot file stem in sync if it was missing
     if not entry.get("file"):
-        annot = _load_annot(video_id)
-        fr = (annot.get("frames") or {}).get(str(frame_i))
-        if isinstance(fr, dict):
-            fr["file"] = stem
-            _save_annot(video_id, annot)
+        with _annot_lock:
+            annot = _load_annot(video_id)
+            fr = (annot.get("frames") or {}).get(str(frame_i))
+            if isinstance(fr, dict):
+                fr["file"] = stem
+                _save_annot(video_id, annot)
     return True
 
 
@@ -703,24 +733,24 @@ def skip_static_frames(
             for j in range(max(0, idx - p), min(n, idx + p + 1)):
                 keep[j] = True
 
-        annot = _load_annot(video_id)
-        frames = annot.setdefault("frames", {})
         skipped = 0
         kept_todo = 0
         already = 0
-        for fi in range(n):
-            entry = frames.get(str(fi)) or {}
-            st = str(entry.get("status") or "")
-            if st in ("ball", "negative", "skip"):
-                already += 1
-                continue
-            if keep[fi]:
-                kept_todo += 1
-                continue
-            frames[str(fi)] = {"status": "skip", "auto": "static"}
-            skipped += 1
-
-        _save_annot(video_id, annot)
+        with _annot_lock:
+            annot = _load_annot(video_id)
+            frames = annot.setdefault("frames", {})
+            for fi in range(n):
+                entry = frames.get(str(fi)) or {}
+                st = str(entry.get("status") or "")
+                if st in ("ball", "negative", "skip"):
+                    already += 1
+                    continue
+                if keep[fi]:
+                    kept_todo += 1
+                    continue
+                frames[str(fi)] = {"status": "skip", "auto": "static"}
+                skipped += 1
+            _save_annot(video_id, annot)
         nxt = next_todo(video_id, after=-1)
         return {
             "video_id": video_id,
@@ -755,6 +785,11 @@ def train_status() -> dict[str, Any]:
 
 
 def start_train() -> dict[str, Any]:
+    with _train_lock:  # a double click must not start two
+        return _start_train_locked()
+
+
+def _start_train_locked() -> dict[str, Any]:
     global _train_proc, _train_log, _train_started, _train_finished
     st = train_status()
     if st["running"]:

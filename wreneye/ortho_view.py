@@ -17,7 +17,8 @@ from typing import Any
 import cv2
 import numpy as np
 
-BALL_RADIUS_M = 0.11          # football — always
+from wreneye import stereo_config as cfg
+
 GAA_POST_RADIUS_M = 0.075     # full GAA goal
 COMPACT_POST_RADIUS_M = 0.015  # small / test goal
 
@@ -60,10 +61,16 @@ def _ball_track(frame_xyz: list) -> list[list[float] | None]:
     return out
 
 
+def _ball_radius() -> float:
+    """The radius the Call used, so the drawing can't disagree with it."""
+    return float(cfg.BALL_RADIUS_M)
+
+
 def _at_line(x: float, half: float, post_r: float) -> str:
     """Gap between the ball's edge and the nearest post's edge."""
-    inside = half - (abs(x) + BALL_RADIUS_M)
-    outside = abs(x) - BALL_RADIUS_M - (half + 2.0 * post_r)
+    r = _ball_radius()
+    inside = half - (abs(x) + r)
+    outside = abs(x) - r - (half + 2.0 * post_r)
     if inside >= 0.0:
         return f"Ball edge {inside * 100:.0f} cm inside post"
     if outside >= 0.0:
@@ -151,7 +158,13 @@ def build_scene(result: Any, *, baseline_m: float, gaa: bool) -> dict[str, Any]:
         at = ball[fi] if fi is not None and 0 <= fi < len(ball) else None
         # An image-only call has no height unless 3D saw the ball that frame
         y = None if from_image and at is None else round(hit[1], 4)
-        cross = {"x": round(hit[0], 4), "y": y, "from_image": from_image}
+        mark = getattr(result, "mark_frame_i", None)
+        cross = {
+            "x": round(hit[0], 4),
+            "y": y,
+            "from_image": from_image,
+            "frame": mark if mark is not None else fi,
+        }
         if y is not None and fi is not None:
             # Thread the trail through the ring: before this frame's sample if it
             # is already past the line, after it if the ball was still coming
@@ -163,7 +176,7 @@ def build_scene(result: Any, *, baseline_m: float, gaa: bool) -> dict[str, Any]:
         summary = "No 3D ball track"
 
     # Fit goal + path on the sheet; caps stop one bad 3D point shrinking it all
-    pad = max(1.5 * BALL_RADIUS_M, 0.05 * width)
+    pad = max(1.5 * _ball_radius(), 0.05 * width)
     xs = [p[0] for p in seen] + ([cross["x"]] if cross else [])
     ys = [p[1] for p in seen]
     zs = [p[2] for p in seen]
@@ -182,7 +195,7 @@ def build_scene(result: Any, *, baseline_m: float, gaa: bool) -> dict[str, Any]:
         "width": width,
         "half": half,
         "post_r": post_r,
-        "ball_r": BALL_RADIUS_M,
+        "ball_r": _ball_radius(),
         "ground_y": ground_y,
         "post_top": post_top,
         "net": net,

@@ -10,6 +10,7 @@ Wreneye web UI entry point.
 from __future__ import annotations
 
 import argparse
+import os
 import shutil
 import socket
 import subprocess
@@ -203,6 +204,8 @@ def main(argv: list[str] | None = None) -> int:
                 )
             return 1
 
+    if args.host in ("127.0.0.1", "localhost", "::1"):
+        os.environ["WRENEYE_LOCAL_ONLY"] = "1"
     _build_web_page()
     _ask_for_camera()
     print(f"  Wreneye web → http://{args.host}:{args.port}")

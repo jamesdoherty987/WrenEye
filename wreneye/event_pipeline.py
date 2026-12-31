@@ -397,8 +397,14 @@ def _score_call_confidence(
 
     half = max(0.05, float(baseline) * 0.5)
     x = float(crossing[0]) if crossing is not None else 0.0
-    # Clearance from nearest upright (m); larger ⇒ clearer goal/wide
-    margin = abs(abs(x) - half)
+    # Gap between the ball's edge and the nearest upright (m); larger ⇒ clearer
+    ball_r = float(plane.BALL_RADIUS_M)
+    if call == EventCall.GOAL:
+        margin = max(0.0, half - abs(x) - ball_r)
+    elif call == EventCall.WIDE:
+        margin = max(0.0, abs(x) - ball_r - half - float(plane.POST_WIDTH_M))
+    else:
+        margin = abs(abs(x) - half)
 
     if call == EventCall.GOAL:
         # Deep inside mouth → high; near post band → lower
@@ -1934,6 +1940,10 @@ def save_event(
     EVENTS_DIR.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     stem = EVENTS_DIR / f"event_{stamp}_{result.call.value}"
+    n = 1
+    while stem.with_suffix(".json").exists():  # two shots in the same second
+        stem = EVENTS_DIR / f"event_{stamp}_{n}_{result.call.value}"
+        n += 1
     mp4 = stem.with_suffix(".mp4")
     meta = stem.with_suffix(".json")
 
@@ -1958,7 +1968,7 @@ def save_event(
     finally:
         writer.release()
 
-    payload = {
+    payload: dict = {
         "call": result.call.value,
         "banner": result.banner,
         "n_frames": result.n_frames,
