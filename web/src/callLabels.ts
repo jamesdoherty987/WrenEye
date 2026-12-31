@@ -1,60 +1,94 @@
-/** User-facing call wording. Internal codes stay goal/wide/post/no_cross. */
+/** How each call is worded and coloured. Internal codes stay goal/wide/post/no_cross. */
 
-const TITLES: Record<string, string> = {
-  goal: "POINT",
-  wide: "WIDE",
-  post: "OFF THE POST",
-  no_cross: "STILL IN PLAY",
-  no_ball: "NO BALL",
-  other: "OTHER",
-  short: "TOO SHORT",
-  busy: "BUSY",
+export type CallKey = "goal" | "wide" | "post" | "no_cross" | "no_ball" | "discard" | "short" | "other";
+
+type CallInfo = { title: string; meaning: string; text: string; bg: string; /** For drawings */ hex: string };
+
+const CALLS: Record<CallKey, CallInfo> = {
+  goal: {
+    title: "Point",
+    meaning: "The ball crossed between the posts.",
+    text: "text-pitch",
+    bg: "bg-pitch",
+    hex: "#5fd68a",
+  },
+  wide: {
+    title: "Wide",
+    meaning: "The ball crossed outside the posts.",
+    text: "text-wide",
+    bg: "bg-wide",
+    hex: "#e8a645",
+  },
+  post: {
+    title: "Off the post",
+    meaning: "The ball hit a post at the line.",
+    text: "text-post",
+    bg: "bg-post",
+    hex: "#7eb6d4",
+  },
+  no_cross: {
+    title: "Still in play",
+    meaning: "The ball wasn’t seen crossing the line.",
+    text: "text-paper",
+    bg: "bg-paper",
+    hex: "#edf0ea",
+  },
+  no_ball: {
+    title: "No ball",
+    meaning: "Something moved, but it wasn’t a ball.",
+    text: "text-paper/60",
+    bg: "bg-paper/50",
+    hex: "#969c94",
+  },
+  discard: { title: "Skipped", meaning: "", text: "text-paper/50", bg: "bg-ink-500", hex: "#434a43" },
+  short: {
+    title: "Too short",
+    meaning: "The clip was too short for a fair call.",
+    text: "text-paper/70",
+    bg: "bg-paper/60",
+    hex: "#969c94",
+  },
+  other: { title: "Other", meaning: "", text: "text-paper/70", bg: "bg-paper/60", hex: "#969c94" },
 };
 
-const MEANINGS: Record<string, string> = {
-  goal: "The ball crossed between the posts.",
-  wide: "The ball crossed wide of the posts.",
-  post: "The ball came off the post at the line.",
-  no_cross: "No confirmed cross of the goal line in this clip.",
-  short: "The clip was too short for a fair call.",
+const ALIASES: Record<string, CallKey> = {
+  point: "goal",
+  on_post: "post",
+  onpost: "post",
+  off_the_post: "post",
+  no_goal: "no_cross",
+  no_point: "no_cross",
+  nocross: "no_cross",
+  still_in_play: "no_cross",
+  in_play: "no_cross",
+  none: "no_cross",
+  noball: "no_ball",
+  empty: "no_ball",
+  negative: "no_ball",
+  too_short: "short",
 };
 
-export function normalizeCall(raw: string | null | undefined): string {
-  const s = (raw || "").trim().toLowerCase().replace(/-/g, "_").replace(/ /g, "_");
-  if (s === "no_goal" || s === "nocross" || s === "none") return "no_cross";
-  if (s === "still_in_play" || s === "in_play") return "no_cross";
-  if (s === "on_post" || s === "onpost") return "post";
-  if (s === "point") return "goal";
-  if (s === "noball" || s === "empty" || s === "negative") return "no_ball";
-  return s;
+export function normalizeCall(raw: string | null | undefined): CallKey | "" {
+  const s = (raw || "").trim().toLowerCase().replace(/[-\s]+/g, "_");
+  if (s in CALLS) return s as CallKey;
+  return ALIASES[s] ?? "";
 }
 
-export function callTitle(raw: string | null | undefined): string {
+export function callInfo(raw: string | null | undefined): CallInfo {
   const key = normalizeCall(raw);
-  if (TITLES[key]) return TITLES[key];
-  const upper = (raw || "").trim().toUpperCase().replace(/_/g, " ");
-  if (upper === "GOAL") return "POINT";
-  if (upper === "ON POST" || upper === "POST") return "OFF THE POST";
-  if (
-    upper === "NO GOAL" ||
-    upper === "NO CROSS" ||
-    upper === "NO POINT" ||
-    upper === "STILL IN PLAY"
-  ) {
-    return "STILL IN PLAY";
-  }
-  return upper || "CALL";
+  return key ? CALLS[key] : { ...CALLS.other, title: (raw || "").replace(/_/g, " ") || "No call" };
 }
 
-export function callMeaning(raw: string | null | undefined): string {
-  const key = normalizeCall(raw);
-  return MEANINGS[key] || "";
-}
-
-export const LABEL_BUTTONS = [
-  { id: "goal", key: "1", title: "Point" },
-  { id: "wide", key: "2", title: "Wide" },
-  { id: "post", key: "3", title: "Off the post" },
-  { id: "no_cross", key: "4", title: "Still in play" },
-  { id: "no_ball", key: "5", title: "No ball" },
+export const LABELS = [
+  { id: "goal", key: "1" },
+  { id: "wide", key: "2" },
+  { id: "post", key: "3" },
+  { id: "no_cross", key: "4" },
+  { id: "no_ball", key: "5" },
 ] as const;
+
+export function placeTitle(place: string | undefined) {
+  if (!place || place === "uncategorized") return "No place";
+  const words = place.replace(/_/g, " ");
+  return words[0].toUpperCase() + words.slice(1);
+}

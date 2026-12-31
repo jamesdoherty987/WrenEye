@@ -1,274 +1,211 @@
 import { useEffect, useState } from "react";
-import { ApiError, addPlace, getCategories, type CategoryOutcome } from "../api/client";
-import { callTitle, normalizeCall } from "../callLabels";
+import { Plus } from "lucide-react";
+import { addPlace, getCategories, postAction } from "../api/client";
+import { LABELS, callInfo, normalizeCall, placeTitle } from "../callLabels";
+import { useRun } from "../lib/toast";
+import { Button, Dialog, cx } from "./ui";
 
-export type KeepSaveFields = {
-  name: string;
-  label: string;
-  place: string;
-  verdict: "correct" | "incorrect" | "unsure";
-  call_correct: boolean | null;
-  note: string;
-};
+const LAST_PLACE = "wreneye_last_place";
 
-const FALLBACK_OUTCOMES: CategoryOutcome[] = [
-  { id: "goal", title: "Point" },
-  { id: "wide", title: "Wide" },
-  { id: "post", title: "Off the post" },
-  { id: "no_cross", title: "Still in play" },
-  { id: "no_ball", title: "No ball" },
-];
-
-export function KeepSaveDialog({
-  open,
-  autoCall,
-  busy,
-  onCancel,
-  onSave,
+export function Choice({
+  on,
+  onClick,
+  children,
+  dot,
+  hint,
 }: {
-  open: boolean;
-  autoCall: string;
-  busy?: boolean;
-  onCancel: () => void;
-  onSave: (fields: KeepSaveFields) => void;
+  on: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+  dot?: string;
+  hint?: string;
 }) {
-  const auto = normalizeCall(autoCall);
+  return (
+    <button
+      type="button"
+      aria-pressed={on}
+      onClick={onClick}
+      className={cx(
+        "flex h-9 items-center gap-2 border px-3 text-[13px] font-semibold transition-colors",
+        on
+          ? "border-paper bg-paper text-ink-900"
+          : "border-ink-500 bg-ink-800 text-paper/80 hover:border-paper/40 hover:text-paper",
+      )}
+    >
+      {dot ? <span className={cx("size-2 shrink-0", dot)} aria-hidden /> : null}
+      {children}
+      {hint ? <span className={cx("text-[11px] font-medium", on ? "text-ink-900/55" : "text-paper/45")}>{hint}</span> : null}
+    </button>
+  );
+}
+
+/**
+ * Keep the replay on screen. Asks what really happened; whether the call was
+ * right follows from that.
+ */
+export function KeepSaveDialog({
+  call,
+  example,
+  onClose,
+  onSaved,
+}: {
+  call: string;
+  /** The call is a demo's known answer, so there's no verdict on it. */
+  example: boolean;
+  onClose: () => void;
+  onSaved: (title: string, already: boolean) => void;
+}) {
+  const auto = normalizeCall(call);
+  const { busy, run } = useRun();
   const [name, setName] = useState("");
-  const [place, setPlace] = useState("");
-  const [places, setPlaces] = useState<string[]>(["indoors", "outdoors"]);
-  const [outcomes, setOutcomes] = useState<CategoryOutcome[]>(FALLBACK_OUTCOMES);
-  const [label, setLabel] = useState(auto || "goal");
-  const [verdict, setVerdict] = useState<"correct" | "incorrect" | "unsure">("unsure");
   const [note, setNote] = useState("");
-  const [newPlace, setNewPlace] = useState("");
-  const [addingPlace, setAddingPlace] = useState(false);
+  const [truth, setTruth] = useState<string | null>(null);
+  const [place, setPlace] = useState(() => localStorage.getItem(LAST_PLACE) ?? "");
+  const [places, setPlaces] = useState<string[]>([]);
+  const [newPlace, setNewPlace] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!open) return;
-    setName("");
-    setLabel(auto || "goal");
-    setVerdict("unsure");
-    setNote("");
-    setNewPlace("");
-    setAddingPlace(false);
-    try {
-      const last = localStorage.getItem("wreneye_last_place") || "";
-      setPlace(last);
-    } catch {
-      setPlace("");
-    }
     void getCategories()
-      .then((c) => {
-        if (c.places?.length) setPlaces(c.places);
-        if (c.outcomes?.length) setOutcomes(c.outcomes);
-      })
+      .then((c) => setPlaces(c.places))
       .catch(() => undefined);
-  }, [open, auto]);
+  }, []);
 
-  if (!open) return null;
-
-  function submit() {
-    const v = verdict;
-    onSave({
-      name: name.trim(),
-      label,
-      place,
-      verdict: v,
-      call_correct: v === "correct" ? true : v === "incorrect" ? false : null,
-      note: note.trim(),
+  const createPlace = async () => {
+    if (!newPlace?.trim()) return setNewPlace(null);
+    await run(async () => {
+      const res = await addPlace(newPlace.trim());
+      setPlaces(res.places);
+      setPlace(res.place);
+      setNewPlace(null);
     });
-    if (place) {
-      try {
-        localStorage.setItem("wreneye_last_place", place);
-      } catch {
-        /* ignore */
-      }
-    }
-  }
+  };
 
-  async function createPlace() {
-    const raw = newPlace.trim();
-    if (!raw) return;
-    try {
-      const res = await addPlace(raw);
-      const slug = res.data?.place || raw.toLowerCase().replace(/\s+/g, "_");
-      const nextPlaces = res.data?.places || [...places, slug];
-      setPlaces(nextPlaces);
-      setPlace(slug);
-      setNewPlace("");
-      setAddingPlace(false);
-    } catch (e) {
-      if (e instanceof ApiError) {
-        // fall back locally
-        const slug = raw.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
-        if (slug && !places.includes(slug)) setPlaces([...places, slug].sort());
-        setPlace(slug);
-        setAddingPlace(false);
-      }
-    }
-  }
+  const save = () =>
+    run(async () => {
+      const right = truth && auto && !example && truth !== "no_ball" ? truth === auto : null;
+      const res = await postAction<{ data?: { already?: boolean } }>("keep_replay", {
+        name: name.trim(),
+        label: truth ?? "",
+        place,
+        verdict: right === null ? "unsure" : right ? "correct" : "incorrect",
+        note: note.trim(),
+      });
+      localStorage.setItem(LAST_PLACE, place);
+      onSaved(name.trim(), !!res.data?.already);
+    });
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-      <div
-        className="panel w-full max-w-lg shadow-2xl"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="keep-save-title"
+    <Dialog
+      title="Save this clip"
+      onClose={onClose}
+      footer={
+        <>
+          <Button look="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button look="primary" off={busy} onClick={() => void save()}>
+            {busy ? "Saving…" : "Save clip"}
+          </Button>
+        </>
+      }
+    >
+      <form
+        className="flex flex-col gap-6"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void save();
+        }}
       >
-        <div className="border-b border-ink-700 px-4 py-3">
-          <h2 id="keep-save-title" className="font-display text-base font-semibold">
-            Save clip
-          </h2>
-          <p className="mt-0.5 text-xs text-mist-500">
-            Auto call: <span className="text-mist-200">{callTitle(autoCall) || "—"}</span>
-            {" · "}
-            File under place → what happened → correct/wrong
+        <fieldset>
+          <legend className="label">What really happened?</legend>
+          <div className="flex flex-wrap gap-2">
+            {LABELS.map((l) => (
+              <Choice
+                key={l.id}
+                on={truth === l.id}
+                dot={callInfo(l.id).bg}
+                onClick={() => setTruth(truth === l.id ? null : l.id)}
+              >
+                {callInfo(l.id).title}
+              </Choice>
+            ))}
+          </div>
+          <p className="mt-2 text-[13px] text-paper/60">
+            {!truth
+              ? `WrenEye said ${callInfo(call).title.toLowerCase()}. Not sure? Leave this and label it later in Clips.`
+              : truth === "no_ball"
+                ? "Clips with no ball teach the ball finder what to ignore."
+                : example
+                  ? "Saved as a labelled clip."
+                  : truth === auto
+                    ? "Saved as a correct call."
+                    : `Saved as a wrong call. WrenEye said ${callInfo(call).title.toLowerCase()}.`}
           </p>
-        </div>
+        </fieldset>
 
-        <div className="max-h-[70vh] space-y-4 overflow-y-auto px-4 py-4">
+        <fieldset>
+          <legend className="label">Where was it?</legend>
+          <div className="flex flex-wrap gap-2">
+            {places.map((p) => (
+              <Choice key={p} on={place === p} onClick={() => setPlace(place === p ? "" : p)}>
+                {placeTitle(p)}
+              </Choice>
+            ))}
+            {newPlace === null ? (
+              <Button size="sm" look="ghost" className="!h-9" onClick={() => setNewPlace("")}>
+                <Plus size={15} /> New place
+              </Button>
+            ) : (
+              <input
+                autoFocus
+                aria-label="New place"
+                className="field !h-9 !w-48"
+                placeholder="Name, then Enter"
+                value={newPlace}
+                onChange={(e) => setNewPlace(e.target.value)}
+                onBlur={() => void createPlace()}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    void createPlace();
+                  } else if (e.key === "Escape") {
+                    e.preventDefault();
+                    setNewPlace(null);
+                  }
+                }}
+              />
+            )}
+          </div>
+        </fieldset>
+
+        <div className="grid gap-4">
           <div>
             <label className="label" htmlFor="keep-name">
-              Name
+              Name <span className="text-paper/50">(optional)</span>
             </label>
             <input
               id="keep-name"
               className="field"
-              autoFocus
-              placeholder="e.g. near-post flick"
+              placeholder="Near post, first half"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") submit();
-                if (e.key === "Escape") onCancel();
-              }}
             />
           </div>
-
-          <div>
-            <div className="label">Place</div>
-            <div className="flex flex-wrap gap-1.5">
-              {places.map((p) => (
-                <button
-                  key={p}
-                  type="button"
-                  className={place === p ? "btn-primary min-h-8 text-xs" : "btn-secondary min-h-8 text-xs"}
-                  onClick={() => setPlace(p)}
-                >
-                  {p.replace(/_/g, " ")}
-                </button>
-              ))}
-              {!addingPlace ? (
-                <button
-                  type="button"
-                  className="btn-ghost min-h-8 text-xs"
-                  onClick={() => setAddingPlace(true)}
-                >
-                  + New place
-                </button>
-              ) : (
-                <div className="flex w-full items-center gap-2">
-                  <input
-                    className="field min-h-8 flex-1"
-                    placeholder="e.g. sports hall"
-                    value={newPlace}
-                    onChange={(e) => setNewPlace(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") void createPlace();
-                      if (e.key === "Escape") setAddingPlace(false);
-                    }}
-                  />
-                  <button type="button" className="btn-primary min-h-8 text-xs" onClick={() => void createPlace()}>
-                    Add
-                  </button>
-                </div>
-              )}
-            </div>
-          </div>
-
-          <div>
-            <div className="label">What happened?</div>
-            <div className="flex flex-wrap gap-1.5">
-              {outcomes.map((o) => (
-                <button
-                  key={o.id}
-                  type="button"
-                  className={label === o.id ? "btn-primary min-h-8 text-xs" : "btn-secondary min-h-8 text-xs"}
-                  onClick={() => {
-                    setLabel(o.id);
-                    if (o.id === "no_ball") {
-                      setVerdict("unsure");
-                      return;
-                    }
-                    if (auto && o.id === auto) setVerdict("correct");
-                    else if (auto) setVerdict("incorrect");
-                  }}
-                >
-                  {o.title}
-                </button>
-              ))}
-            </div>
-            {label === "no_ball" ? (
-              <p className="mt-1.5 text-[11px] text-mist-500">
-                Use for birds, people, motion with no ball — later mark frames as negatives in Train.
-              </p>
-            ) : null}
-          </div>
-
-          <div>
-            <div className="label">Was the auto call right?</div>
-            <div className="seg w-full">
-              {(
-                [
-                  ["correct", "Correct"],
-                  ["incorrect", "Wrong"],
-                  ["unsure", "Unsure"],
-                ] as const
-              ).map(([id, title]) => (
-                <button
-                  key={id}
-                  type="button"
-                  className={`flex-1 ${verdict === id ? "seg-item-on" : "seg-item"}`}
-                  onClick={() => {
-                    setVerdict(id);
-                    if (id === "correct" && auto) setLabel(auto);
-                  }}
-                >
-                  {title}
-                </button>
-              ))}
-            </div>
-          </div>
-
           <div>
             <label className="label" htmlFor="keep-note">
-              Note
+              Note <span className="text-paper/50">(optional)</span>
             </label>
             <textarea
               id="keep-note"
-              className="field min-h-[3.5rem] resize-y"
-              placeholder="Optional…"
+              rows={2}
+              className="field resize-y"
               value={note}
               onChange={(e) => setNote(e.target.value)}
             />
           </div>
         </div>
-
-        <div className="flex justify-end gap-2 border-t border-ink-700 px-4 py-3">
-          <button type="button" className="btn-ghost min-h-8 text-xs" disabled={busy} onClick={onCancel}>
-            Cancel
-          </button>
-          <button
-            type="button"
-            className="btn-primary min-h-8 px-4 text-xs"
-            disabled={busy}
-            onClick={submit}
-          >
-            {busy ? "Saving…" : "Save"}
-          </button>
-        </div>
-      </div>
-    </div>
+        <button type="submit" hidden />
+      </form>
+    </Dialog>
   );
 }

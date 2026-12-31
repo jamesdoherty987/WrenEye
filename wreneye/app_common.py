@@ -694,7 +694,7 @@ def bake_replay_overlays(
 
     plane_kwargs: args for bake_replay_planes / stamp_replay_planes when a
     saved Align plane should show between the posts. Clean copies stay on
-    result.frames_*_clean.
+    result.frames_*_clean. The position is left off: the page's drawing says it.
     """
     from wreneye import ui
 
@@ -707,7 +707,6 @@ def bake_replay_overlays(
     dets = list(getattr(result, "dets", None) or [])
     uv_l = getattr(result, "frame_uv_l", None)
     uv_r = getattr(result, "frame_uv_r", None)
-    frame_xyz = list(getattr(result, "frame_xyz", None) or [])
     planes_baked = bool(getattr(result, "planes_baked", False))
 
     out_l: list[np.ndarray] = []
@@ -728,14 +727,11 @@ def bake_replay_overlays(
 
     for i in range(n):
         fl, fr = out_l[i], out_r[i]
-        xyz = frame_xyz[i] if i < len(frame_xyz) else None
         det_l = det_r = None
         if i < len(dets):
             fd = dets[i]
             det_l = getattr(fd, "det_l", None)
             det_r = getattr(fd, "det_r", None)
-        # XYZ whenever both cams have a yellow box
-        both = det_l is not None and det_r is not None
         show_l, show_r = _crossing_marks(result, i)
         ui.paint_triangulation_trail(
             fl, uv_l, i, crossing_uv=show_l,
@@ -745,9 +741,8 @@ def bake_replay_overlays(
             fr, uv_r, i, crossing_uv=show_r,
             endpoint_uv=ui._det_center_uv(det_r),
         )
-        box_xyz = xyz if both else None
         if det_l is not None:
-            ui.paint_ball_det(fl, det_l, xyz=box_xyz)
+            ui.paint_ball_det(fl, det_l, show_coords=False)
         if det_r is not None:
-            ui.paint_ball_det(fr, det_r, xyz=box_xyz)
+            ui.paint_ball_det(fr, det_r, show_coords=False)
     return out_l, out_r

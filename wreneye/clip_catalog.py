@@ -7,6 +7,8 @@ import re
 from pathlib import Path
 from typing import Any
 
+from wreneye.fsio import write_json_atomic
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 CATALOG_PATH = PROJECT_ROOT / "exports" / "stereo" / "categories.json"
 SAVED_DIR = PROJECT_ROOT / "exports" / "stereo" / "saved"
@@ -57,8 +59,7 @@ def _load_catalog() -> dict[str, Any]:
 
 
 def _save_catalog(data: dict[str, Any]) -> None:
-    CATALOG_PATH.parent.mkdir(parents=True, exist_ok=True)
-    CATALOG_PATH.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    write_json_atomic(CATALOG_PATH, data)
 
 
 def list_places() -> list[str]:
@@ -140,13 +141,8 @@ def read_meta(folder: Path) -> dict[str, Any]:
 
 
 def write_meta_fields(folder: Path, **fields: Any) -> dict[str, Any]:
-    meta = read_meta(folder)
-    for k, v in fields.items():
-        if v is None and k not in fields:
-            continue
-        meta[k] = v
-    folder.mkdir(parents=True, exist_ok=True)
-    (folder / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    meta = {**read_meta(folder), **fields}
+    write_json_atomic(folder / "meta.json", meta)
     return meta
 
 

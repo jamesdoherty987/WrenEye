@@ -226,6 +226,7 @@ def apply_settings(s: AppSettings) -> None:
     from wreneye import event_pipeline as ev
     from wreneye import stereo_config as cfg
     from wreneye import stereo_plane_calib as plane
+    from wreneye.ortho_view import post_radius
 
     cfg.BASELINE_M = float(s.baseline_m)
     cfg.CAM_BEHIND_POST_M = float(s.behind_m)
@@ -251,6 +252,9 @@ def apply_settings(s: AppSettings) -> None:
     cfg.FOCAL_PX_SPEC = cfg.FOCAL_FX_SPEC
     cfg.LOWEST_RAY_DEG = cfg.V_ANGLE_DEG - (cfg.VFOV_DEG / 2.0)
 
+    # The Call, the 3D and the drawing must all use the same ball and posts
+    plane.BALL_RADIUS_M = cfg.BALL_RADIUS_M
+    plane.POST_WIDTH_M = 2.0 * post_radius(s.gaa_goal)
     plane.CONFIDENCE = float(s.yolo_conf)
     plane.PLANE_CROSS_M = float(s.plane_cross_m)
     plane.REPROJ_MAX_PX = float(s.reproj_max_px)

@@ -16,6 +16,7 @@ from pathlib import Path
 import numpy as np
 
 from wreneye import stereo_config as cfg
+from wreneye.fsio import write_json_atomic
 from wreneye.stereo_plane_calib import normalize_orient, orient_frame
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -199,10 +200,7 @@ def save_cam_orient(orient: CamOrient, path: Path | str | None = None) -> Path:
     """Write cam_orient.json."""
     global _STORE, _LAST_LOAD_CHECK
     out = Path(path) if path is not None else DEFAULT_PATH
-    out.parent.mkdir(parents=True, exist_ok=True)
-    payload = orient.to_dict()
-    text = json.dumps(payload, indent=2)
-    out.write_text(text, encoding="utf-8")
+    write_json_atomic(out, orient.to_dict())
     orient.path = out
     try:
         orient.mtime = out.stat().st_mtime

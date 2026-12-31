@@ -89,7 +89,7 @@ def main() -> int:
     if not model_path.is_file():
         model_path = Path("yolov8n.pt")
     print(f"Loading model {model_path}…")
-    model, ball_classes = plane.load_model(str(model_path))
+    model, ball_classes = plane.load_ball_model(str(model_path))
     imgsz = int(args.imgsz or getattr(get_settings(), "quality_imgsz", 800) or 800)
 
     baseline = float(getattr(cfg, "BASELINE_M", 1.0) or 1.0)
@@ -107,6 +107,10 @@ def main() -> int:
 
     for shot in shots:
         sid = str(shot.get("id") or "shot")
+        if not shot.get("left") or not shot.get("right"):
+            print(f"── {sid}\n  SKIP no left/right video listed")
+            skipped += 1
+            continue
         left = _resolve(str(shot["left"]), base)
         right = _resolve(str(shot["right"]), base)
         meta_rel = shot.get("meta")
@@ -161,10 +165,11 @@ def main() -> int:
             device=plane.resolve_yolo_device(),
             P1=P1, P2=P2, pos_l=pos_l, pos_r=pos_r,
             require_stereo=True,
+            fps=fps,
         )
         result = ev.decide_from_dets(
             dets, P1, P2, pos_l, pos_r, baseline, z_plane=0.0,
-            align_clicks=align_clicks,
+            align_clicks=align_clicks, fps=fps,
         )
         got = result.call.value.upper()
         cross = format_crossing_summary(result.crossing_xyz, baseline, call_banner=got)

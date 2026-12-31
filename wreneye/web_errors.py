@@ -39,6 +39,8 @@ def err(
 
 
 def cam_open_failed(why: str = "") -> AppError:
+    if why.startswith("No cameras found"):
+        why = "No cameras found."  # the rest is advice for the command line
     return err(
         "CAM_OPEN_FAILED",
         "Could not open the cameras",

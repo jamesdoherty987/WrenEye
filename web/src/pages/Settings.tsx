@@ -1,148 +1,186 @@
 import { useEffect, useState } from "react";
-import { ApiError, getSettings, putSettings } from "../api/client";
-import type { Toast } from "../types";
+import { getSettings, putSettings } from "../api/client";
+import { LensCalibration } from "../components/LensCalibration";
+import { Button, Segmented, cx } from "../components/ui";
+import { errorToast, useRun, useToasts } from "../lib/toast";
+import type { SessionState } from "../types";
 
 type Field = {
   key: string;
   label: string;
-  type: "number" | "bool";
-  step?: number;
-  hint?: string;
-};
+  help: string;
+} & (
+  | { type: "bool" }
+  | { type: "number"; unit?: string; min: number; max: number; /** Shown value = stored × scale */ scale?: number }
+);
 
 const SECTIONS: { title: string; fields: Field[] }[] = [
   {
-    title: "Cameras & goal",
+    title: "Goal and cameras",
     fields: [
-      { key: "gaa_goal", label: "GAA goal width", type: "bool", hint: "Use standard 6.5 m goal presets" },
-      { key: "baseline_m", label: "Camera spacing (m)", type: "number", step: 0.01, hint: "Prefer Setup in centimetres" },
-      { key: "behind_m", label: "Behind posts (m)", type: "number", step: 0.01 },
-      { key: "h_angle_deg", label: "Horizontal angle (°)", type: "number", step: 0.5 },
-      { key: "v_angle_deg", label: "Vertical angle (°)", type: "number", step: 0.5 },
-      { key: "ball_diameter_m", label: "Ball diameter (m)", type: "number", step: 0.01 },
+      {
+        key: "gaa_goal",
+        type: "bool",
+        label: "Full-size GAA goal",
+        help: "Posts 6.5 m apart, lenses 5 cm behind them. Turn off to use your own measurements.",
+      },
+      { key: "baseline_m", type: "number", scale: 100, unit: "cm", min: 20, max: 1200, label: "Between the lenses", help: "Straight line from one lens to the other." },
+      { key: "behind_m", type: "number", scale: 100, unit: "cm", min: 0, max: 50, label: "Behind the posts", help: "From the front of the posts back to the lenses." },
+      { key: "ball_diameter_m", type: "number", scale: 100, unit: "cm", min: 3, max: 50, label: "Ball size", help: "Across the ball. A football is 22 cm, a sliotar about 7 cm." },
+      { key: "h_angle_deg", type: "number", unit: "°", min: 5, max: 175, label: "Camera turn", help: "90° looks straight across the goal at the other post. Marking the posts fine-tunes it." },
+      { key: "v_angle_deg", type: "number", unit: "°", min: 5, max: 175, label: "Camera tilt", help: "How far up the cameras look. 90° is straight up." },
     ],
   },
   {
-    title: "Detection",
+    title: "Finding the ball",
     fields: [
-      { key: "live_imgsz", label: "Live detect size", type: "number", step: 32 },
-      { key: "imgsz", label: "Quality detect size", type: "number", step: 32 },
-      { key: "yolo_conf", label: "Detect confidence", type: "number", step: 0.01 },
-      { key: "show_plane", label: "Show post lines on video", type: "bool" },
+      { key: "yolo_conf", type: "number", scale: 100, unit: "%", min: 1, max: 95, label: "How sure to be", help: "Lower finds faint, fast balls but makes more mistakes." },
+      { key: "imgsz", type: "number", unit: "px", min: 160, max: 1280, label: "Detail when making a call", help: "Bigger is more accurate and slower." },
+      { key: "live_imgsz", type: "number", unit: "px", min: 160, max: 1280, label: "Detail while watching", help: "Lower this if the picture stutters on this computer." },
+      { key: "show_plane", type: "bool", label: "Draw the posts on the picture", help: "Shows where WrenEye thinks the posts and goal line are." },
     ],
   },
 ];
 
-export function SettingsPage({ onToast }: { onToast: (t: Omit<Toast, "id">) => void }) {
-  const [values, setValues] = useState<Record<string, unknown>>({});
-  const [editable, setEditable] = useState<string[]>([]);
-  const [sessionActive, setSessionActive] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+const FIELDS = SECTIONS.flatMap((s) => s.fields);
+type Values = Record<string, string | boolean>;
+
+/** Numbers stay text while they're edited, so clearing a box doesn't turn it into 0. */
+function toForm(raw: Record<string, unknown>): Values {
+  return Object.fromEntries(
+    FIELDS.map((f) => [
+      f.key,
+      f.type === "bool" ? Boolean(raw[f.key]) : String(+(Number(raw[f.key]) * (f.scale ?? 1)).toFixed(3)),
+    ]),
+  );
+}
+
+function problem(f: Field, v: string | boolean | undefined) {
+  if (f.type === "bool") return "";
+  const n = Number(v);
+  if (!String(v ?? "").trim() || Number.isNaN(n)) return "Enter a number";
+  return n < f.min || n > f.max ? `Use ${f.min} to ${f.max}${f.unit === "°" ? "" : " "}${f.unit ?? ""}` : "";
+}
+
+export function SettingsPage({ state }: { state: SessionState | null }) {
+  const { show } = useToasts();
+  const { busy, run } = useRun();
+  const [saved, setSaved] = useState<Values | null>(null);
+  const [form, setForm] = useState<Values>({});
 
   useEffect(() => {
     void getSettings()
-      .then((data) => {
-        setValues(data.settings);
-        setEditable(data.editable);
-        setSessionActive(data.session_active);
+      .then(({ settings }) => {
+        setSaved(toForm(settings));
+        setForm(toForm(settings));
       })
-      .catch((e) => {
-        if (e instanceof ApiError) {
-          onToast({ kind: "error", title: e.body.title, detail: e.body.detail, hint: e.body.hint });
-        }
-      });
-  }, [onToast]);
+      .catch((e) => show(errorToast(e)));
+  }, [show]);
 
-  function setField(key: string, value: unknown) {
-    setValues((v) => ({ ...v, [key]: value }));
-    setFieldErrors((e) => {
-      const next = { ...e };
-      delete next[key];
-      return next;
-    });
-  }
+  const changed = saved ? FIELDS.filter((f) => form[f.key] !== saved[f.key]) : [];
+  const bad = changed.filter((f) => problem(f, form[f.key]));
 
-  async function save() {
-    setBusy(true);
-    setFieldErrors({});
-    try {
-      const updates: Record<string, unknown> = {};
-      for (const key of editable) {
-        if (key in values) updates[key] = values[key];
-      }
+  // Closing the window with edits in it asks first
+  useEffect(() => {
+    if (!changed.length) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [changed.length]);
+
+  const save = () =>
+    run(async () => {
+      const updates = Object.fromEntries(
+        changed.map((f) => [f.key, f.type === "bool" ? form[f.key] : Number(form[f.key]) / (f.scale ?? 1)]),
+      );
       const res = await putSettings(updates);
-      const msg =
-        (res as { data?: { message?: string; deferred?: boolean } }).data?.message || "Saved";
-      onToast({
-        kind: (res as { data?: { deferred?: boolean } }).data?.deferred ? "warn" : "success",
-        title: msg,
-      });
-    } catch (e) {
-      if (e instanceof ApiError) {
-        const detail = e.body.detail || "";
-        const m = detail.match(/^(\w+):/);
-        if (m) setFieldErrors({ [m[1]]: detail });
-        onToast({ kind: "error", title: e.body.title, detail, hint: e.body.hint });
+      if (res.data) {
+        setSaved(toForm(res.data.settings));
+        setForm(toForm(res.data.settings));
       }
-    } finally {
-      setBusy(false);
-    }
-  }
+      show({
+        kind: "success",
+        title: "Settings saved",
+        detail: res.data?.deferred ? "They apply from the next call, or when you mark the posts again." : undefined,
+      });
+    });
 
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 pb-8">
-      {sessionActive ? (
-        <div className="rounded-none border border-amber-warn/40 bg-amber-warn/10 px-4 py-3 text-sm text-amber-warn">
-          A live session is active — changes apply next time you start watching or re-run Setup.
+    <div className="mx-auto flex max-w-3xl flex-col gap-10 px-5 py-10">
+      <h1 className="display text-4xl">Settings</h1>
+      {saved
+        ? SECTIONS.map((sec) => (
+            <section key={sec.title}>
+              <h2 className="mb-1 text-lg font-bold">{sec.title}</h2>
+              <div className="divide-y divide-ink-700 border-y border-ink-600">
+                {sec.fields.map((f) => {
+                  const fixed = form.gaa_goal === true && (f.key === "baseline_m" || f.key === "behind_m");
+                  const err = fixed ? "" : problem(f, form[f.key]);
+                  return (
+                    <div key={f.key} className="flex items-center justify-between gap-6 py-4">
+                      <div className="min-w-0">
+                        <label htmlFor={f.key} className="font-semibold">
+                          {f.label}
+                        </label>
+                        <p id={`${f.key}-help`} className={cx("mt-0.5 text-pretty text-[13px]", err ? "text-wide" : "text-paper/60")}>
+                          {err || (fixed ? "Set by the full-size GAA goal." : f.help)}
+                        </p>
+                      </div>
+                      {f.type === "bool" ? (
+                        <Segmented
+                          label={f.label}
+                          className="w-28 shrink-0"
+                          options={[
+                            { id: "on", title: "On" },
+                            { id: "off", title: "Off" },
+                          ]}
+                          value={form[f.key] ? "on" : "off"}
+                          onChange={(v) => setForm((x) => ({ ...x, [f.key]: v === "on" }))}
+                        />
+                      ) : (
+                        <div className="relative w-28 shrink-0">
+                          <input
+                            id={f.key}
+                            inputMode="decimal"
+                            aria-describedby={`${f.key}-help`}
+                            aria-invalid={!!err}
+                            disabled={fixed}
+                            className={cx("field nums pr-10 disabled:opacity-40", err && "!border-wide")}
+                            value={String(form[f.key] ?? "")}
+                            onChange={(e) =>
+                              setForm((x) => ({ ...x, [f.key]: e.target.value.replace(",", ".").replace(/[^\d.]/g, "") }))
+                            }
+                          />
+                          <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-paper/50">
+                            {f.unit}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          ))
+        : null}
+
+      {changed.length ? (
+        <div className="rise sticky bottom-4 z-10 flex items-center justify-between gap-4 border border-ink-500 bg-ink-800 px-5 py-3 shadow-2xl shadow-black">
+          <span className="font-semibold">
+            {changed.length === 1 ? "1 change" : `${changed.length} changes`} not saved
+          </span>
+          <div className="flex gap-2">
+            <Button look="ghost" onClick={() => saved && setForm(saved)}>
+              Undo
+            </Button>
+            <Button look="primary" off={busy || (bad.length > 0 && "Fix the highlighted boxes first")} onClick={() => void save()}>
+              Save
+            </Button>
+          </div>
         </div>
       ) : null}
 
-      {SECTIONS.map((sec) => (
-        <section key={sec.title} className="panel p-4">
-          <h2 className="font-display text-lg font-semibold">{sec.title}</h2>
-          <div className="mt-3 grid gap-3 sm:grid-cols-2">
-            {sec.fields.map((f) => (
-              <div key={f.key}>
-                <label className="label" htmlFor={f.key}>
-                  {f.label}
-                </label>
-                {f.type === "bool" ? (
-                  <label className="flex min-h-10 items-center gap-2 text-sm">
-                    <input
-                      id={f.key}
-                      type="checkbox"
-                      checked={Boolean(values[f.key])}
-                      onChange={(e) => setField(f.key, e.target.checked)}
-                    />
-                    {f.hint || "Enabled"}
-                  </label>
-                ) : (
-                  <input
-                    id={f.key}
-                    className={`field ${fieldErrors[f.key] ? "border-coral-bad" : ""}`}
-                    type="number"
-                    step={f.step}
-                    value={Number(values[f.key] ?? 0)}
-                    onChange={(e) => setField(f.key, e.target.value === "" ? 0 : Number(e.target.value))}
-                  />
-                )}
-                {fieldErrors[f.key] ? (
-                  <div className="mt-1 text-xs text-coral-bad">{fieldErrors[f.key]}</div>
-                ) : f.hint && f.type !== "bool" ? (
-                  <div className="mt-1 text-xs text-mist-500">{f.hint}</div>
-                ) : null}
-              </div>
-            ))}
-          </div>
-        </section>
-      ))}
-
-      <div className="flex gap-2">
-        <button className="btn-primary" disabled={busy} onClick={() => void save()}>
-          Save settings
-        </button>
-      </div>
+      <LensCalibration state={state} />
     </div>
   );
 }

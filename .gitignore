@@ -56,6 +56,7 @@ exports/stereo/saved/**
 !exports/stereo/saved/.gitkeep
 # Local / machine-specific stereo state
 exports/stereo/plane.json
+exports/stereo/demo_planes/
 exports/stereo/cam_orient.json
 exports/stereo/cameras.json
 !exports/**/.gitkeep

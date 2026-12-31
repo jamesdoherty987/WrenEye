@@ -5,14 +5,16 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import os
 import shutil
 import subprocess
 import threading
+from collections import deque
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -32,6 +34,7 @@ from wreneye.compute import (
 )
 from wreneye.demo_clip import list_demos
 from wreneye.event_pipeline import EVENTS_DIR, SAVED_DIR
+from wreneye.fsio import is_inside
 from wreneye.lens_calib import MIN_CAPTURES, load_lens_calib
 from wreneye.settings import (
     CONFIG_UI_KEYS,
@@ -51,13 +54,50 @@ warn_cpu_torch_with_nvidia()
 LOG.info(f"Running on {describe_compute(COMPUTE)}")
 
 app = FastAPI(title="Wreneye", version="1.0")
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+
+
+LOOPBACK = {"localhost", "127.0.0.1", "::1"}
+# Set by wreneye.web when it only listens on this computer
+LOCAL_ONLY_ENV = "WRENEYE_LOCAL_ONLY"
+
+
+def origin_allowed(origin: str | None, host: str | None) -> bool:
+    """
+    Only this app's own page may use the API. Any website open in the same
+    browser can reach 127.0.0.1, and would otherwise see the cameras and press
+    buttons. The dev server runs on another port of this computer, so that's fine.
+    """
+    try:
+        served = urlsplit(f"//{host or ''}").hostname
+        page = urlsplit(origin or "")
+    except ValueError:
+        return False
+    if os.environ.get(LOCAL_ONLY_ENV) == "1" and served not in LOOPBACK:
+        return False  # a website's own name, pointed at this computer
+    if not origin:
+        return True  # not a page's script: curl, a typed address
+    if page.scheme not in ("http", "https") or not page.hostname:
+        return False
+    if page.hostname in LOOPBACK:
+        return served in LOOPBACK
+    return page.netloc == host
+
+
+@app.middleware("http")
+async def _own_page_only(request, call_next):
+    if not origin_allowed(request.headers.get("origin"), request.headers.get("host")):
+        return JSONResponse(
+            status_code=403,
+            content={
+                "code": "FOREIGN_ORIGIN",
+                "title": "Blocked",
+                "detail": "Only the WrenEye page can use this.",
+                "hint": "",
+                "log_id": "",
+            },
+        )
+    return await call_next(request)
+
 
 # Per-side lens capture buffers (in-memory)
 _lens_caps: dict[str, list] = {"left": [], "right": []}
@@ -74,9 +114,8 @@ def _ok(data: Any = None, **extra: Any) -> dict[str, Any]:
 
 
 def _safe_under(root: Path, rel: str) -> Path:
-    root = root.resolve()
     target = (root / rel).resolve()
-    if not str(target).startswith(str(root)):
+    if target == root.resolve() or not is_inside(root, target):
         raise HTTPException(status_code=400, detail="Invalid path")
     return target
 
@@ -231,7 +270,19 @@ def settings_put(body: SettingsBody):
 
 
 # —— events / saved / labels ——
+_convert_locks: dict[Path, threading.Lock] = {}
+_convert_guard = threading.Lock()
+
+
 def ensure_browser_mp4(src: Path) -> Path:
+    """See _browser_mp4. The player asks for one video several times at once."""
+    with _convert_guard:
+        lock = _convert_locks.setdefault(src, threading.Lock())
+    with lock:
+        return _browser_mp4(src)
+
+
+def _browser_mp4(src: Path) -> Path:
     """
     Return an H.264/yuv420p MP4 browsers can decode.
 
@@ -296,20 +347,15 @@ def ensure_browser_mp4(src: Path) -> Path:
 
 def _folder_key(lab: dict[str, Any] | None, meta: dict[str, Any] | None = None) -> str:
     """Virtual folder: unlabeled | goal | wide | post | no_cross | no_ball | other | discard."""
-    key = ""
-    if meta:
+    # The label file is what every relabel writes, so it wins over the clip's own copy
+    if lab and lab.get("label") == "discard":
+        return "discard"
+    key = clip_catalog.normalize_outcome(str((lab or {}).get("label") or ""))
+    if not key and meta:
         key = clip_catalog.normalize_outcome(
             str(meta.get("outcome") or meta.get("truth_label") or "")
         )
-    if not key and lab and lab.get("label"):
-        key = clip_catalog.normalize_outcome(str(lab.get("label") or ""))
-    if not key:
-        return "unlabeled"
-    if key == "discard":
-        return "discard"
-    if key in ("goal", "wide", "post", "no_cross", "no_ball", "other"):
-        return key
-    return "unlabeled"
+    return key or "unlabeled"
 
 
 def _list_events() -> list[dict[str, Any]]:
@@ -364,6 +410,7 @@ def _list_saved() -> list[dict[str, Any]]:
             continue
         lab = labels_store.get_label(folder.name)
         cats = clip_catalog.classify_from_meta(meta, lab)
+        folder_key = _folder_key(lab, meta)
         title = (
             meta.get("title")
             or (lab or {}).get("title")
@@ -387,9 +434,9 @@ def _list_saved() -> list[dict[str, Any]]:
                 else meta.get("call_correct")
             ),
             "place": cats["place"],
-            "outcome": cats["outcome"],
+            "outcome": folder_key,
             "verdict": cats["verdict"],
-            "folder": _folder_key(lab, meta),
+            "folder": folder_key,
             "path": str(folder),
             "mtime": folder.stat().st_mtime,
         })
@@ -445,36 +492,34 @@ class LabelBody(BaseModel):
 @app.put("/api/events/{item_id}/label")
 @app.put("/api/saved/{item_id}/label")
 def put_label(item_id: str, body: LabelBody):
+    folder = _safe_under(SAVED_DIR, item_id)
+    correct = {"call_correct": body.call_correct} if "call_correct" in body.model_fields_set else {}
     entry = labels_store.set_label(
         item_id,
         body.label,
         note=body.note,
         source=body.source,
         auto_call=body.auto_call,
-        call_correct=body.call_correct,
         title=body.title,
+        **correct,
     )
-    # Keep meta.json in sync for saved runs
-    try:
-        folder = SAVED_DIR / item_id
-        mp = folder / "meta.json"
-        if folder.is_dir() and mp.is_file():
-            data = json.loads(mp.read_text(encoding="utf-8"))
-            data["truth_label"] = entry.get("label")
-            data["call_correct"] = entry.get("call_correct")
-            if body.note:
-                data["operator_note"] = body.note
-            if body.title:
-                data["title"] = body.title
-            mp.write_text(json.dumps(data, indent=2), encoding="utf-8")
-    except Exception:  # noqa: BLE001
-        pass
+    # A kept clip carries its own copy, which Train and the clip list read
+    if (folder / "meta.json").is_file():
+        clip_catalog.write_meta_fields(
+            folder,
+            truth_label=entry["label"],
+            outcome=clip_catalog.normalize_outcome(entry["label"]) or None,
+            call_correct=entry["call_correct"],
+            verdict=clip_catalog.normalize_verdict(entry["call_correct"]),
+            operator_note=body.note.strip(),
+            **({"title": body.title.strip()} if body.title.strip() else {}),
+        )
     LOG.action(f"Labeled {item_id} → {entry['label']}")
     return _ok(entry)
 
 
 class SavedNoteBody(BaseModel):
-    note: str = ""
+    note: str | None = None
     title: str | None = None
     call_correct: bool | None = None
     place: str | None = None
@@ -588,7 +633,8 @@ def train_frame_image(video_id: str, frame_i: int):
     headers = {
         "X-Frame-Status": info.get("status") or "todo",
         "X-Frame-Index": str(info.get("frame_i", frame_i)),
-        "Cache-Control": "no-store",
+        # Labels never change the picture, so going back and forth is free
+        "Cache-Control": "private, max-age=3600",
     }
     return Response(content=jpeg, media_type="image/jpeg", headers=headers)
 
@@ -789,63 +835,113 @@ def lens_solve(side: str = "left"):
 
 
 # —— WebSocket ——
+def pack_frames(left: bytes, right: bytes) -> bytes:
+    """Both JPEGs in one binary message: length of the left one (4 bytes), left, right."""
+    return len(left).to_bytes(4, "big") + left + right
+
+
+class _Outbox:
+    """
+    What one browser still has to be sent. State and pictures are only worth
+    having fresh, so a slow browser skips to the newest instead of falling behind.
+    """
+
+    def __init__(self) -> None:
+        self._ready = asyncio.Event()
+        self._state: dict | None = None
+        self._frames = False
+        self._logs: deque[dict] = deque(maxlen=200)
+        self.wants_frames = False
+
+    def put(self, msg: dict) -> None:
+        kind = msg.get("type")
+        if kind == "state":
+            self._state = msg
+        elif kind == "frames":
+            if not self.wants_frames:
+                return
+            self._frames = True
+        else:
+            self._logs.append(msg)
+        self._ready.set()
+
+    async def send_next(self, ws: WebSocket) -> None:
+        await self._ready.wait()
+        self._ready.clear()
+        while self._logs:
+            await ws.send_json(self._logs.popleft())
+        if self._state is not None:
+            state, self._state = self._state, None
+            await ws.send_json(state)
+        if self._frames:
+            self._frames = False
+            await ws.send_bytes(pack_frames(*SESSION.get_jpegs()))
+
+
 @app.websocket("/ws")
 async def ws_endpoint(ws: WebSocket):
+    """
+    Out: {"type": "state" | "log" | "logs" | "error"} and, while the page shows
+    pictures, binary frames (see pack_frames). In: {"type": "frames", "on": bool}
+    and {"type": "action", "name", "payload"}.
+    """
+    if not origin_allowed(ws.headers.get("origin"), ws.headers.get("host")):
+        await ws.close(code=1008)
+        return
     await ws.accept()
-    queue: asyncio.Queue = asyncio.Queue(maxsize=64)
-    loop = asyncio.get_event_loop()
+    out = _Outbox()
+    loop = asyncio.get_running_loop()
 
     def _push(msg: dict) -> None:
         try:
-            loop.call_soon_threadsafe(queue.put_nowait, msg)
-        except Exception:  # noqa: BLE001
+            loop.call_soon_threadsafe(out.put, msg)
+        except RuntimeError:  # the server is shutting down
             pass
+
+    def _watch(on: bool) -> None:
+        if on != out.wants_frames:
+            out.wants_frames = on
+            SESSION.add_viewer(1 if on else -1)
+            if on:  # a paused replay sends nothing new by itself
+                out.put({"type": "frames"})
 
     unsub_session = SESSION.subscribe(_push)
     unsub_log = LOG.subscribe(lambda e: _push({"type": "log", **e.to_dict()}))
+    out.put({"type": "state", "state": SESSION.snapshot()})
+    out.put({"type": "logs", "logs": LOG.list(limit=50)})
 
-    await ws.send_json({"type": "state", "state": SESSION.snapshot()})
-    await ws.send_json({"type": "logs", "logs": LOG.list(limit=50)})
-
-    async def sender():
+    async def sender() -> None:
         while True:
-            msg = await queue.get()
-            if msg.get("type") == "frames":
-                jl, jr = SESSION.get_jpegs()
-                await ws.send_json(
-                    {
-                        "type": "frames",
-                        "ts": msg.get("ts"),
-                        "left_b64": base64.b64encode(jl).decode("ascii") if jl else "",
-                        "right_b64": base64.b64encode(jr).decode("ascii") if jr else "",
-                    }
-                )
-            else:
-                await ws.send_json(msg)
+            await out.send_next(ws)
 
     send_task = asyncio.create_task(sender())
     try:
         while True:
-            raw = await ws.receive_text()
             try:
-                data = json.loads(raw)
+                data = json.loads(await ws.receive_text())
             except json.JSONDecodeError:
+                continue
+            if not isinstance(data, dict):
                 continue
             typ = data.get("type")
             if typ == "ping":
-                await ws.send_json({"type": "pong"})
+                out.put({"type": "pong"})
+            elif typ == "frames":
+                _watch(bool(data.get("on")))
             elif typ == "action":
                 try:
-                    SESSION.action(data.get("name", ""), data.get("payload") or {})
-                except AppError as exc:
-                    await ws.send_json({"type": "error", **exc.to_dict()})
+                    # Off the event loop: opening a source or saving takes seconds
+                    await asyncio.to_thread(
+                        SESSION.action, data.get("name", ""), data.get("payload") or {},
+                    )
                 except Exception as exc:  # noqa: BLE001
                     err, _tb = wrap_exception(exc)
-                    await ws.send_json({"type": "error", **err.to_dict()})
-    except WebSocketDisconnect:
+                    out.put({"type": "error", **err.to_dict()})
+    except (WebSocketDisconnect, RuntimeError):
         pass
     finally:
         send_task.cancel()
+        _watch(False)
         unsub_session()
         unsub_log()
 

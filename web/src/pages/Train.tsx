@@ -1,1714 +1,797 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  type MouseEvent as ReactMouseEvent,
-  type PointerEvent as ReactPointerEvent,
-} from "react";
+  Ban,
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Eraser,
+  FastForward,
+  GraduationCap,
+  SkipForward,
+  Wind,
+} from "lucide-react";
 import {
-  ApiError,
   getTrainLabels,
-  getTrainNextTodo,
   getTrainStatus,
   getTrainVideos,
   postTrainLabel,
   postTrainSkipStatic,
   startTrain,
   trainFrameUrl,
+  type TrainAction,
+  type TrainJob,
   type TrainStats,
   type TrainVideo,
 } from "../api/client";
-import type { Toast } from "../types";
+import { callInfo, placeTitle } from "../callLabels";
+import { Button, Empty, Notice, Progress, Segmented, cx } from "../components/ui";
+import { useKeys } from "../lib/keys";
+import { errorToast, useRun, useToasts } from "../lib/toast";
+import { loadFrame, preload } from "../lib/trainFrames";
 
 type Box = { x: number; y: number; w: number; h: number };
-type LabelMap = Record<number, string>;
-type BoxMap = Record<number, number[][]>;
+type Mark = { status: string; boxes: number[][] };
+type Marks = Record<number, Mark>;
 
-function statusColor(status: string) {
-  if (status === "ball") return "bg-pitch-500";
-  if (status === "negative") return "bg-coral-bad";
-  if (status === "skip") return "bg-mist-600";
-  return "bg-ink-800";
+const MIN_BOX = 0.008;
+const HOLD_MS = 280;
+const RUN_MS = 1000 / 15;
+const AHEAD = 12;
+
+const STATUS: Record<string, { title: string; color: string; text: string }> = {
+  ball: { title: "Ball", color: "#5fd68a", text: "text-pitch" },
+  negative: { title: "No ball", color: "#f0736a", text: "text-bad" },
+  skip: { title: "Skipped", color: "#434a43", text: "text-paper/55" },
+};
+
+/* ————— Clips ————— */
+
+const isDone = (v: TrainVideo) => v.n_frames > 0 && v.done >= v.n_frames;
+
+function nameOf(v: TrainVideo) {
+  if (v.source === "folder") return (v.name || v.id).replace(/\.mp4$/i, "").replace(/^football_0*/, "Video ");
+  // demo/demo_goal_2/left.mp4 is "Point 2, left"
+  const demo = v.id.match(/^demo\/demo_(.+?)(?:_(\d+))?\/(\w+)\./);
+  if (demo) return `${callInfo(demo[1]).title}${demo[2] ? ` ${demo[2]}` : ""}, ${demo[3]}`;
+  const name = v.name.replace(/^Saved · /, "");
+  // A clip saved without a name shows its call instead of its folder
+  const unnamed = name.match(/event_(\w+?)_\d{8}_\d{6}/);
+  return unnamed ? `Called ${callInfo(unnamed[1]).title.toLowerCase()}` : name.replace(/_/g, " ");
 }
 
-function statusHex(status: string) {
-  if (status === "ball") return "#3dbf6e";
-  if (status === "negative") return "#e85a5a";
-  if (status === "skip") return "#6b7280";
-  return "#1f2330";
+function groupOf(v: TrainVideo) {
+  if (v.source === "demo") return "Demo clips";
+  if (v.source === "folder") return "Training videos";
+  return placeTitle(v.place);
 }
 
-function statusLetter(status: string) {
-  if (status === "ball") return "B";
-  if (status === "negative") return "N";
-  if (status === "skip") return "S";
-  return "·";
+/** The clip to go on with: the same group first. */
+function nextClip(from: string, videos: TrainVideo[]) {
+  const open = videos.filter((v) => v.id !== from && !isDone(v));
+  const here = videos.find((v) => v.id === from);
+  return (here && open.find((v) => groupOf(v) === groupOf(here))) ?? open[0] ?? null;
 }
 
-function statusWord(status: string) {
-  if (status === "ball") return "Ball";
-  if (status === "negative") return "No ball";
-  if (status === "skip") return "Skipped";
-  return "Todo";
-}
-
-function shortName(v: TrainVideo) {
-  if (v.source === "saved" || v.source === "demo") return v.name;
-  return (v.name || v.file || v.id).replace(/^football_/, "").replace(/\.mp4$/i, "");
-}
-
-function outcomeLabel(outcome?: string) {
-  if (outcome === "no_ball") return "No ball";
-  if (outcome === "goal") return "Point";
-  if (outcome === "wide") return "Wide";
-  if (outcome === "post") return "Post";
-  if (outcome === "no_cross") return "Still in play";
-  return "";
-}
-
-function placeLabel(place?: string) {
-  if (!place || place === "uncategorized") return "";
-  return place.replace(/_/g, " ");
-}
-
-const FOLDER_DATASET = "__dataset__";
-const FOLDER_DEMOS = "__demos__";
-
-function clipPlaceKey(v: TrainVideo): string {
-  if (v.source === "demo") return FOLDER_DEMOS;
-  if (v.source === "folder") return FOLDER_DATASET;
-  return v.place || "uncategorized";
-}
-
-function folderTitle(key: string): string {
-  if (key === FOLDER_DATASET) return "Dataset videos";
-  if (key === FOLDER_DEMOS) return "Demos";
-  if (key === "uncategorized") return "Uncategorized";
-  return placeLabel(key) || key.replace(/_/g, " ");
-}
-
-function clipProgress(v: TrainVideo) {
-  const n = v.n_frames || 0;
-  const done = v.done || 0;
-  const todo = v.todo ?? Math.max(0, n - done);
-  const pct = n ? Math.round((100 * done) / n) : 0;
-  const complete = n > 0 && todo === 0;
-  const untouched = done === 0;
-  return { n, done, todo, pct, complete, untouched };
-}
-
-/** Prefer same folder/source unfinished clip, then any unfinished. */
-function pickNextUnfinishedClip(fromId: string, list: TrainVideo[]): TrainVideo | null {
-  const others = list.filter((v) => v.id !== fromId);
-  const unfinished = others.filter((v) => !clipProgress(v).complete);
-  if (!unfinished.length) return null;
-  const cur = list.find((v) => v.id === fromId);
-  if (cur) {
-    const samePlace = unfinished.find((v) => clipPlaceKey(v) === clipPlaceKey(cur));
-    if (samePlace) return samePlace;
-    const sameSource = unfinished.find((v) => (v.source || "") === (cur.source || ""));
-    if (sameSource) return sameSource;
-  }
-  return unfinished[0] || null;
-}
-
-const SCRUB_FPS = 15;
-const SCRUB_MS = 1000 / SCRUB_FPS;
-const SCRUB_PREFETCH = 12;
-
-/** Decode cache so hold-scrub can paint as soon as the next frame is ready. */
-const frameImgCache = new Map<string, HTMLImageElement>();
-
-function warmFrame(url: string): Promise<HTMLImageElement> {
-  const hit = frameImgCache.get(url);
-  if (hit?.complete && hit.naturalWidth > 0) return Promise.resolve(hit);
-  return new Promise((resolve, reject) => {
-    const img = hit ?? new Image();
-    const finish = () => {
-      frameImgCache.set(url, img);
-      resolve(img);
-    };
-    img.onload = finish;
-    img.onerror = () => reject(new Error("frame load failed"));
-    frameImgCache.set(url, img);
-    if (!hit) img.src = url;
-    else if (img.complete && img.naturalWidth > 0) finish();
-  });
-}
-
-function prefetch(url: string) {
-  void warmFrame(url).catch(() => {});
-}
-
-export function TrainPage({ onToast }: { onToast: (t: Omit<Toast, "id">) => void }) {
-  const [videos, setVideos] = useState<TrainVideo[]>([]);
+export function TrainPage() {
+  const { show } = useToasts();
+  const [videos, setVideos] = useState<TrainVideo[] | null>(null);
   const [stats, setStats] = useState<TrainStats | null>(null);
-  const [browsePlace, setBrowsePlace] = useState<string | null>(null);
-  const [browseOutcome, setBrowseOutcome] = useState<string | null>(null);
-  const [progressFilter, setProgressFilter] = useState<"all" | "todo" | "done">("all");
-  const [clipsOpen, setClipsOpen] = useState(false);
-  const [videoId, setVideoId] = useState("");
-  const [frameI, setFrameI] = useState(0);
-  const [nFrames, setNFrames] = useState(0);
-  const [frameStatus, setFrameStatus] = useState("");
-  const [savedBoxes, setSavedBoxes] = useState<number[][]>([]);
-  const [labelMap, setLabelMap] = useState<LabelMap>({});
-  const [boxMap, setBoxMap] = useState<BoxMap>({});
-  const [labelCounts, setLabelCounts] = useState({
-    ball: 0,
-    negative: 0,
-    skip: 0,
-    todo: 0,
-    done: 0,
-  });
-  const [bust, setBust] = useState(0);
-  const stripRef = useRef<HTMLDivElement | null>(null);
-  const timelineRef = useRef<HTMLCanvasElement | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [paintSrc, setPaintSrc] = useState("");
-  const [loadSrc, setLoadSrc] = useState("");
-  /** Frame index that paintSrc actually shows (may lag frameI while scrubbing). */
-  const [paintFrameI, setPaintFrameI] = useState(0);
-  const [cursor, setCursor] = useState<{ x: number; y: number } | null>(null);
-  const [trainRunning, setTrainRunning] = useState(false);
-  const [trainLog, setTrainLog] = useState<string[]>([]);
-  const [lastResult, setLastResult] = useState("");
+  const [picked, setPicked] = useState("");
 
-  const stageRef = useRef<HTMLDivElement | null>(null);
-  const imgRef = useRef<HTMLImageElement | null>(null);
-  const [stageSize, setStageSize] = useState({ w: 0, h: 0 });
-  const dragOrigin = useRef<{ x: number; y: number } | null>(null);
-  const [draft, setDraft] = useState<Box | null>(null);
-  const draftRef = useRef<Box | null>(null);
-  const frameRef = useRef(0);
-  const videoRef = useRef("");
-  const busyRef = useRef(false);
-  const nFramesRef = useRef(0);
-  const scrubDirRef = useRef(0);
-  const scrubTimerRef = useRef<number | null>(null);
-  const scrubDelayRef = useRef<number | null>(null);
-  const scrubEpochRef = useRef(0);
-  const bustRef = useRef(0);
-  const labelMapRef = useRef<LabelMap>({});
-  const navFramesRef = useRef<number[]>([]);
-  const labelTodoRef = useRef(0);
-  const goNextClipRef = useRef<() => void>(() => {});
-  draftRef.current = draft;
-  frameRef.current = frameI;
-  videoRef.current = videoId;
-  busyRef.current = busy;
-  nFramesRef.current = nFrames;
-  bustRef.current = bust;
-  labelMapRef.current = labelMap;
-  labelTodoRef.current = labelCounts.todo;
-
-  // Timeline / scrub only visit non-skip frames (Drop static removes blanks from the path)
-  const navFrames = (() => {
-    if (nFrames <= 0) return [] as number[];
-    const out: number[] = [];
-    for (let i = 0; i < nFrames; i++) {
-      if (labelMap[i] !== "skip") out.push(i);
-    }
-    return out;
-  })();
-  navFramesRef.current = navFrames;
-  const navPos = (() => {
-    const exact = navFrames.indexOf(frameI);
-    if (exact >= 0) return exact;
-    // Sitting on a dropped frame — show nearest kept index for the slider
-    for (let k = 0; k < navFrames.length; k++) {
-      if (navFrames[k]! >= frameI) return k;
-    }
-    return Math.max(0, navFrames.length - 1);
-  })();
-
-  const refreshList = useCallback(async () => {
+  const refresh = useCallback(async () => {
     try {
       const data = await getTrainVideos();
       setVideos(data.videos);
       setStats(data.stats);
-      return data.videos;
+      setPicked((id) => id || (data.videos.find((v) => !isDone(v)) ?? data.videos[0])?.id || "");
     } catch (e) {
-      if (e instanceof ApiError) {
-        onToast({ kind: "error", title: e.body.title, detail: e.body.detail, hint: e.body.hint });
-      }
-      return [] as TrainVideo[];
+      setVideos((v) => v ?? []);
+      show(errorToast(e));
     }
-  }, [onToast]);
+  }, [show]);
+  useEffect(() => void refresh(), [refresh]);
 
-  const jumpTodo = useCallback(async (vid: string, after = -1) => {
-    try {
-      const res = await getTrainNextTodo(vid, after);
-      if (res.frame_i != null) {
-        setFrameI(res.frame_i);
-        setDraft(null);
-        setBust((b) => b + 1);
-        return res.frame_i;
-      }
-    } catch {
-      /* ignore */
-    }
-    setFrameI(0);
-    return 0;
-  }, []);
-
-  const selectVideo = useCallback(
-    async (id: string) => {
-      setVideoId(id);
-      setDraft(null);
-      setSavedBoxes([]);
-      setFrameStatus("");
-      setLastResult("");
-      setPaintSrc("");
-      setLoadSrc("");
-      setPaintFrameI(0);
-      setCursor(null);
-      const meta = videos.find((v) => v.id === id);
-      setNFrames(meta?.n_frames || 0);
-      await jumpTodo(id, -1);
-      setBust((b) => b + 1);
-    },
-    [jumpTodo, videos],
+  /** Counts for the clip on screen, so the list keeps up without asking the server. */
+  const onCounts = useCallback(
+    (id: string, c: Pick<TrainVideo, "ball" | "negative" | "skip" | "done" | "todo">) =>
+      setVideos((all) => all?.map((v) => (v.id === id ? { ...v, ...c } : v)) ?? null),
+    [],
   );
 
-  useEffect(() => {
-    void (async () => {
-      const list = await refreshList();
-      if (!videoId && list.length) {
-        // Prefer an unfinished clip so labeling starts where work remains
-        const first = list.find((v) => !clipProgress(v).complete) || list[0]!;
-        setVideoId(first.id);
-        setNFrames(first.n_frames);
-        await jumpTodo(first.id, -1);
-      }
-    })();
-  }, [refreshList, jumpTodo, videoId]);
+  const video = videos?.find((v) => v.id === picked) ?? null;
+  const next = videos ? nextClip(picked, videos) : null;
 
-  const current = videos.find((v) => v.id === videoId) || null;
-
-  useEffect(() => {
-    if (!current) {
-      setNFrames(0);
-      return;
-    }
-    setNFrames(current.n_frames);
-  }, [current?.id, current?.n_frames]);
-
-  const loadLabels = useCallback(async (vid: string) => {
-    if (!vid) return;
-    try {
-      const data = await getTrainLabels(vid);
-      const next: LabelMap = {};
-      const boxes: BoxMap = {};
-      for (const [k, v] of Object.entries(data.labels || {})) {
-        next[Number(k)] = v;
-      }
-      for (const [k, v] of Object.entries(data.boxes || {})) {
-        boxes[Number(k)] = v;
-      }
-      setLabelMap(next);
-      setBoxMap(boxes);
-      setLabelCounts(data.counts);
-      if (data.n_frames > 0) setNFrames(data.n_frames);
-    } catch {
-      /* ignore */
-    }
-  }, []);
-
-  useEffect(() => {
-    if (!videoId) {
-      setLabelMap({});
-      setBoxMap({});
-      return;
-    }
-    void loadLabels(videoId);
-  }, [videoId, loadLabels]);
-
-  useEffect(() => {
-    setFrameStatus(labelMap[frameI] || "");
-    setSavedBoxes(boxMap[frameI] || []);
-  }, [labelMap, boxMap, frameI]);
-
-  // Draw timeline over kept frames only (skipped/static removed from the strip)
-  useEffect(() => {
-    const canvas = timelineRef.current;
-    if (!canvas || nFrames <= 0) return;
-    const parent = canvas.parentElement;
-    if (!parent) return;
-
-    const paint = () => {
-      const nav = navFramesRef.current;
-      if (nav.length <= 0) return;
-      const cssW = parent.clientWidth || 600;
-      const cssH = 18;
-      const dpr = window.devicePixelRatio || 1;
-      canvas.width = Math.max(1, Math.floor(cssW * dpr));
-      canvas.height = Math.floor(cssH * dpr);
-      canvas.style.width = `${cssW}px`;
-      canvas.style.height = `${cssH}px`;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return;
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.fillStyle = "#1f2330";
-      ctx.fillRect(0, 0, cssW, cssH);
-      const colW = cssW / nav.length;
-      const map = labelMapRef.current;
-      for (let k = 0; k < nav.length; k++) {
-        const i = nav[k]!;
-        const st = map[i] || "";
-        if (!st) continue;
-        ctx.fillStyle = statusHex(st);
-        ctx.fillRect(k * colW, 0, Math.max(1, colW), cssH);
-      }
-      let pos = nav.indexOf(frameRef.current);
-      if (pos < 0) {
-        pos = 0;
-        for (let k = 0; k < nav.length; k++) {
-          if (nav[k]! >= frameRef.current) {
-            pos = k;
-            break;
-          }
-          pos = k;
-        }
-      }
-      const x = (pos + 0.5) * colW;
-      ctx.fillStyle = "#ffffff";
-      ctx.fillRect(Math.max(0, x - 1.5), 0, 3, cssH);
-    };
-
-    paint();
-    const ro = new ResizeObserver(paint);
-    ro.observe(parent);
-    return () => ro.disconnect();
-  }, [labelMap, nFrames, frameI]);
-
-  // If Drop static (or Skip) left us on a removed frame, snap to the nearest kept one
-  useEffect(() => {
-    if (nFrames <= 0) return;
-    if (labelMap[frameI] !== "skip") return;
-    let snap: number | null = null;
-    for (let i = frameI + 1; i < nFrames; i++) {
-      if (labelMap[i] !== "skip") {
-        snap = i;
-        break;
-      }
-    }
-    if (snap == null) {
-      for (let i = frameI - 1; i >= 0; i--) {
-        if (labelMap[i] !== "skip") {
-          snap = i;
-          break;
-        }
-      }
-    }
-    if (snap != null && snap !== frameI) {
-      setFrameI(snap);
-      setDraft(null);
-    }
-  }, [labelMap, frameI, nFrames]);
-
-  // Keep nearby strip scrolled so current frame stays centered
-  useEffect(() => {
-    const root = stripRef.current;
-    if (!root) return;
-    const el = root.querySelector(`[data-frame="${frameI}"]`) as HTMLElement | null;
-    el?.scrollIntoView({ inline: "center", block: "nearest", behavior: "smooth" });
-  }, [frameI, nFrames]);
-
-  // Stage bounds for letterboxing — full FOV, never crop
-  useEffect(() => {
-    const el = stageRef.current;
-    if (!el) return;
-    const measure = () => {
-      const r = el.getBoundingClientRect();
-      setStageSize({ w: Math.max(0, Math.floor(r.width)), h: Math.max(0, Math.floor(r.height)) });
-    };
-    measure();
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-
-  // Queue next frame decode; keep paintSrc until it arrives (flip-book, no flash)
-  useEffect(() => {
-    if (!videoId || nFrames <= 0) return;
-    const url = trainFrameUrl(videoId, frameI, bust);
-    setLoadSrc(url);
-    const dir = scrubDirRef.current || 1;
-    const nav = navFramesRef.current;
-    const pos = nav.indexOf(frameI);
-    // Warm a runway ahead along kept frames so hold-scrub can keep up
-    if (pos >= 0) {
-      for (let k = 1; k <= SCRUB_PREFETCH; k++) {
-        const i = nav[pos + dir * k];
-        if (i != null) prefetch(trainFrameUrl(videoId, i, bust));
-      }
-      const back = nav[pos - dir];
-      if (back != null) prefetch(trainFrameUrl(videoId, back, bust));
-    }
-  }, [videoId, frameI, nFrames, bust, labelMap]);
-
-  // Drop decode cache when switching clips
-  useEffect(() => {
-    frameImgCache.clear();
-  }, [videoId]);
-
-  useEffect(() => {
-    let alive = true;
-    const tick = async () => {
-      try {
-        const st = await getTrainStatus();
-        if (!alive) return;
-        setTrainRunning(st.running);
-        setTrainLog(st.log_tail || []);
-        if (st.stats) setStats(st.stats);
-        if (!st.running && st.last?.ok) {
-          void refreshList();
-        }
-      } catch {
-        /* ignore */
-      }
-    };
-    void tick();
-    const id = window.setInterval(tick, trainRunning ? 1500 : 10000);
-    return () => {
-      alive = false;
-      window.clearInterval(id);
-    };
-  }, [trainRunning, refreshList]);
-
-  function goFrame(i: number) {
-    const n = nFramesRef.current;
-    if (n <= 0) return;
-    const next = Math.max(0, Math.min(n - 1, i));
-    if (next === frameRef.current) return;
-    setFrameI(next);
-    setDraft(null);
-  }
-
-  /** Next kept (non-skip) frame in direction, or null at the end of the nav path. */
-  function nextKept(from: number, dir: number): number | null {
-    const n = nFramesRef.current;
-    let i = from + dir;
-    while (i >= 0 && i < n) {
-      if (labelMapRef.current[i] !== "skip") return i;
-      i += dir;
-    }
-    return null;
-  }
-
-  /** Advance `steps` kept frames (skips Drop-static / Skip frames). */
-  function stepKept(from: number, dir: number, steps = 1): number | null {
-    let cur = from;
-    let last: number | null = null;
-    for (let s = 0; s < steps; s++) {
-      const nxt = nextKept(cur, dir);
-      if (nxt == null) return last;
-      last = nxt;
-      cur = nxt;
-    }
-    return last;
-  }
-
-  function stopScrub() {
-    scrubDirRef.current = 0;
-    if (scrubDelayRef.current != null) {
-      window.clearTimeout(scrubDelayRef.current);
-      scrubDelayRef.current = null;
-    }
-    if (scrubTimerRef.current != null) {
-      window.clearTimeout(scrubTimerRef.current);
-      scrubTimerRef.current = null;
-    }
-  }
-
-  function showScrubFrame(i: number, url: string) {
-    frameRef.current = i;
-    setFrameI(i);
-    setDraft(null);
-    setLoadSrc(url);
-    setPaintSrc(url);
-    setPaintFrameI(i);
-  }
-
-  function startScrub(dir: number) {
-    if (
-      scrubDirRef.current === dir &&
-      (scrubTimerRef.current != null || scrubDelayRef.current != null)
-    ) {
-      return;
-    }
-    stopScrub();
-    scrubDirRef.current = dir;
-    // One press → exactly one kept frame
-    const one = stepKept(frameRef.current, dir, 1);
-    if (one != null) goFrame(one);
-    // Continuous scrub only after a real hold (~280ms)
-    scrubDelayRef.current = window.setTimeout(() => {
-      scrubDelayRef.current = null;
-      if (scrubDirRef.current !== dir) return;
-      scrubEpochRef.current = performance.now();
-
-      const loop = () => {
-        if (scrubDirRef.current !== dir) return;
-        const n = nFramesRef.current;
-        const vid = videoRef.current;
-        if (!vid || n <= 0) {
-          stopScrub();
-          return;
-        }
-
-        const now = performance.now();
-        // Skip ahead if decode lagged so playback keeps up with the hold
-        let steps = Math.round((now - scrubEpochRef.current) / SCRUB_MS);
-        if (steps < 1) steps = 1;
-        if (steps > 4) steps = 4;
-        scrubEpochRef.current += steps * SCRUB_MS;
-        if (scrubEpochRef.current < now - SCRUB_MS * 3) scrubEpochRef.current = now;
-
-        const next = stepKept(frameRef.current, dir, steps);
-        if (next == null || next === frameRef.current) {
-          stopScrub();
-          return;
-        }
-
-        const b = bustRef.current;
-        const nav = navFramesRef.current;
-        const pos = nav.indexOf(next);
-        if (pos >= 0) {
-          for (let k = 1; k <= SCRUB_PREFETCH; k++) {
-            const i = nav[pos + dir * k];
-            if (i != null) prefetch(trainFrameUrl(vid, i, b));
-          }
-        }
-
-        const url = trainFrameUrl(vid, next, b);
-        const t0 = performance.now();
-        void warmFrame(url)
-          .then(() => {
-            if (scrubDirRef.current !== dir) return;
-            showScrubFrame(next, url);
-            const took = performance.now() - t0;
-            scrubTimerRef.current = window.setTimeout(loop, Math.max(0, SCRUB_MS - took));
-          })
-          .catch(() => {
-            if (scrubDirRef.current !== dir) return;
-            // Still advance index so motion doesn't stall on a bad frame
-            goFrame(next);
-            scrubTimerRef.current = window.setTimeout(loop, SCRUB_MS);
-          });
-      };
-
-      loop();
-    }, 280);
-  }
-
-  useEffect(() => () => stopScrub(), []);
-
-  const apply = useCallback(
-    async (
-      action: "ball" | "negative" | "skip" | "clear",
-      box?: Box | null,
-      advance = true,
-    ) => {
-      const vid = videoRef.current;
-      const fi = frameRef.current;
-      if (!vid || busyRef.current) return;
-      // Fixing an already-labeled frame — stay put so you can confirm the change
-      const fixing = Boolean(labelMapRef.current[fi]);
-      const shouldAdvance = advance && action !== "clear" && !fixing;
-      setBusy(true);
-      try {
-        const res = await postTrainLabel(vid, fi, action, box ?? null);
-        const data = res.data;
-        const st = data.status || "";
-        setFrameStatus(st);
-        setSavedBoxes(data.boxes || []);
-        setDraft(null);
-        // Optimistic timeline update — visible immediately
-        setLabelMap((prev) => {
-          const next = { ...prev };
-          if (!st) delete next[fi];
-          else next[fi] = st;
-          return next;
-        });
-        setBoxMap((prev) => {
-          const next = { ...prev };
-          if (!data.boxes?.length) delete next[fi];
-          else next[fi] = data.boxes;
-          return next;
-        });
-        const clipFinished = shouldAdvance && data.next_todo == null;
-        // Labels/boxes are already on disk (YOLO + annotate JSON) from this POST
-        void refreshList();
-        void loadLabels(vid);
-        if (clipFinished) {
-          setLastResult("Clip done");
-          onToast({
-            kind: "success",
-            title: "Clip finished",
-            detail: "Labels saved. Press Next clip, or Train when you’re ready.",
-          });
-        } else if (fixing && action === "clear") setLastResult("Cleared — relabel");
-        else if (fixing && action === "ball") setLastResult("Fixed → Ball");
-        else if (fixing && action === "negative") setLastResult("Fixed → No ball");
-        else if (fixing && action === "skip") setLastResult("Fixed → Skip");
-        else if (action === "ball") setLastResult("Ball — next");
-        else if (action === "negative") setLastResult("No ball — next");
-        else if (action === "skip") setLastResult("Skipped — next");
-        else setLastResult("Cleared");
-        if (shouldAdvance && !clipFinished) {
-          const nxt =
-            data.next_todo != null && data.next_todo !== fi
-              ? data.next_todo
-              : stepKept(fi, 1) ?? fi;
-          setFrameI(nxt);
-          setBust((b) => b + 1);
-        } else {
-          setBust((b) => b + 1);
-        }
-      } catch (e) {
-        if (e instanceof ApiError) {
-          onToast({ kind: "error", title: e.body.title, detail: e.body.detail || e.body.title });
-        } else {
-          onToast({ kind: "error", title: "Couldn’t save", detail: String(e) });
-        }
-      } finally {
-        setBusy(false);
-      }
-    },
-    [loadLabels, onToast, refreshList],
-  );
-
-  function clientToNorm(clientX: number, clientY: number): { x: number; y: number } | null {
-    const img = imgRef.current;
-    if (!img) return null;
-    const rect = img.getBoundingClientRect();
-    if (rect.width < 1 || rect.height < 1) return null;
-    return {
-      x: Math.max(0, Math.min(1, (clientX - rect.left) / rect.width)),
-      y: Math.max(0, Math.min(1, (clientY - rect.top) / rect.height)),
-    };
-  }
-
-  function onPointerDown(e: ReactPointerEvent) {
-    if (e.button !== 0 || busyRef.current) return;
-    // Only box on the frame that's actually painted (coords match full FOV jpeg)
-    if (paintFrameI !== frameRef.current) return;
-    const p = clientToNorm(e.clientX, e.clientY);
-    if (!p) return;
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    dragOrigin.current = p;
-    setCursor(p);
-    setDraft({ x: p.x, y: p.y, w: 0, h: 0 });
-  }
-
-  function onPointerMove(e: ReactPointerEvent) {
-    const p = clientToNorm(e.clientX, e.clientY);
-    if (p) setCursor(p);
-    if (!dragOrigin.current || !p) return;
-    const o = dragOrigin.current;
-    setDraft({
-      x: Math.min(o.x, p.x),
-      y: Math.min(o.y, p.y),
-      w: Math.abs(p.x - o.x),
-      h: Math.abs(p.y - o.y),
-    });
-  }
-
-  function onPointerUp() {
-    dragOrigin.current = null;
-    const box = draftRef.current;
-    // Assembly line: release a real box → save ball & advance
-    if (box && box.w >= 0.008 && box.h >= 0.008) {
-      void apply("ball", box);
-      return;
-    }
-    if (box && (box.w > 0 || box.h > 0)) setDraft(null);
-  }
-
-  function onPointerLeave() {
-    if (!dragOrigin.current) setCursor(null);
-  }
-
-  useEffect(() => {
-    const isScrubKey = (key: string) =>
-      key === "ArrowRight" ||
-      key === "ArrowLeft" ||
-      key === "ArrowUp" ||
-      key === "ArrowDown" ||
-      key === "d" ||
-      key === "D" ||
-      key === "a" ||
-      key === "A";
-
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-      const key = e.key;
-
-      if (key === "ArrowRight" || key === "d" || key === "D") {
-        e.preventDefault();
-        if (e.repeat) return; // our interval handles hold
-        startScrub(1);
-        return;
-      }
-      if (key === "ArrowLeft" || key === "a" || key === "A") {
-        e.preventDefault();
-        if (e.repeat) return;
-        startScrub(-1);
-        return;
-      }
-      if (key === "ArrowUp") {
-        e.preventDefault();
-        if (e.repeat) return;
-        startScrub(1);
-        return;
-      }
-      if (key === "ArrowDown") {
-        e.preventDefault();
-        if (e.repeat) return;
-        startScrub(-1);
-        return;
-      }
-
-      if (e.repeat) return;
-
-      if (key === "n" || key === "N") {
-        e.preventDefault();
-        stopScrub();
-        void apply("negative");
-        return;
-      }
-      if (key === "s" || key === "S" || key === " ") {
-        e.preventDefault();
-        stopScrub();
-        void apply("skip");
-        return;
-      }
-      if (key === "Enter" || key === "b" || key === "B") {
-        e.preventDefault();
-        stopScrub();
-        const box = draftRef.current;
-        if (!box || box.w < 0.008 || box.h < 0.008) {
-          onToast({ kind: "warn", title: "Drag a box around the ball, then release" });
-          return;
-        }
-        void apply("ball", box);
-        return;
-      }
-      if (key === "Tab") {
-        e.preventDefault();
-        stopScrub();
-        if (labelTodoRef.current < 1) {
-          goNextClipRef.current();
-          return;
-        }
-        void jumpTodo(videoRef.current, frameRef.current);
-        return;
-      }
-      if (key === "Escape") {
-        e.preventDefault();
-        stopScrub();
-        setDraft(null);
-        setClipsOpen(false);
-        return;
-      }
-      if (key === "Backspace" || key === "Delete") {
-        e.preventDefault();
-        stopScrub();
-        void apply("clear", null, false);
-      }
-    };
-
-    const onKeyUp = (e: KeyboardEvent) => {
-      if (isScrubKey(e.key)) {
-        e.preventDefault();
-        stopScrub();
-      }
-    };
-
-    window.addEventListener("keydown", onKeyDown);
-    window.addEventListener("keyup", onKeyUp);
-    window.addEventListener("blur", stopScrub);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown);
-      window.removeEventListener("keyup", onKeyUp);
-      window.removeEventListener("blur", stopScrub);
-      stopScrub();
-    };
-  }, [apply, jumpTodo, onToast]);
-
-  async function onStartTrain() {
-    try {
-      const res = await startTrain();
-      setTrainRunning(true);
-      void refreshList();
-      const n = res.data?.stats?.train_images ?? stats?.train_images ?? 0;
-      onToast({
-        kind: "success",
-        title: "Training started",
-        detail: `Training on all ${n} labeled frames · leave this tab open`,
-      });
-    } catch (e) {
-      if (e instanceof ApiError) {
-        onToast({ kind: "error", title: e.body.title, detail: e.body.detail });
-      }
-    }
-  }
-
-  async function onDropStatic() {
-    const vid = videoRef.current;
-    if (!vid || busyRef.current) return;
-    setBusy(true);
-    try {
-      const res = await postTrainSkipStatic(vid);
-      const d = res.data;
-      await loadLabels(vid);
-      void refreshList();
-      setBust((b) => b + 1);
-      if (d.kept_todo < 1 || d.next_todo == null) {
-        setLastResult(`Dropped ${d.skipped} — clip done`);
-        onToast({
-          kind: "success",
-          title: "Static dropped — clip done",
-          detail: `Skipped ${d.skipped}. Press Next clip, or Train when you’re ready.`,
-        });
-      } else {
-        setFrameI(d.next_todo);
-        setDraft(null);
-        setLastResult(`Dropped ${d.skipped} static`);
-        onToast({
-          kind: "success",
-          title: "Static frames skipped",
-          detail: `Skipped ${d.skipped} blank frames · ${d.kept_todo} left to label`,
-        });
-      }
-    } catch (e) {
-      if (e instanceof ApiError) {
-        onToast({ kind: "error", title: e.body.title, detail: e.body.detail || e.body.title });
-      } else {
-        onToast({ kind: "error", title: "Couldn’t drop static frames", detail: String(e) });
-      }
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  // Overlay boxes for the painted frame only — avoids mismatch while flip-book lags
-  const paintBoxes: number[][] =
-    paintFrameI === frameI ? savedBoxes : boxMap[paintFrameI] || [];
-  const displayBoxes: Box[] =
-    draft && paintFrameI === frameI
-      ? [draft]
-      : paintBoxes.map(([cx, cy, w, h]) => ({
-          x: cx - w / 2,
-          y: cy - h / 2,
-          w,
-          h,
-        }));
-
-  const clipFullyLabeled = nFrames > 0 && labelCounts.todo === 0;
-  const nextUnfinishedClip = pickNextUnfinishedClip(videoId, videos);
-  const nextAnyClip = videos.find((v) => v.id !== videoId) || null;
-
-  function goNextClip() {
-    const target = nextUnfinishedClip || nextAnyClip;
-    if (target) {
-      void selectVideo(target.id);
-      setClipsOpen(false);
-      return;
-    }
-    setClipsOpen(true);
-  }
-  goNextClipRef.current = goNextClip;
-
-  const hint = draft
-    ? frameStatus
-      ? `Release to change ${statusWord(frameStatus)} → Ball`
-      : "Release to save"
-    : clipFullyLabeled
-      ? nextUnfinishedClip
-        ? "Clip done — press Next clip (Tab)"
-        : "All clips done — press Train"
-      : frameStatus
-        ? `${statusWord(frameStatus)} — Skip / No ball / redraw to fix · Del clears`
-        : "Drag box · N empty · Space skip · Drop static";
-
-  const donePct = nFrames
-    ? Math.round((100 * labelCounts.done) / nFrames)
-    : 0;
-
-  const matchesProgress = (v: TrainVideo) => {
-    const prog = clipProgress(v);
-    if (progressFilter === "todo" && prog.complete) return false;
-    if (progressFilter === "done" && !prog.complete) return false;
-    return true;
-  };
-
-  const sortClips = (list: TrainVideo[]) =>
-    list.slice().sort((a, b) => {
-      const pa = clipProgress(a);
-      const pb = clipProgress(b);
-      const rank = (p: ReturnType<typeof clipProgress>) => (p.complete ? 2 : p.untouched ? 0 : 1);
-      const d = rank(pa) - rank(pb);
-      if (d !== 0) return d;
-      return shortName(a).localeCompare(shortName(b));
-    });
-
-  const rootFolders = (() => {
-    const keys = new Set<string>();
-    for (const v of videos) keys.add(clipPlaceKey(v));
-    return Array.from(keys).sort((a, b) => folderTitle(a).localeCompare(folderTitle(b)));
-  })();
-
-  const placeClips = browsePlace
-    ? videos.filter((v) => clipPlaceKey(v) === browsePlace && matchesProgress(v))
-    : [];
-
-  const outcomeFolders = (() => {
-    if (!browsePlace || browsePlace === FOLDER_DATASET || browsePlace === FOLDER_DEMOS) return [];
-    const keys = new Set<string>();
-    for (const v of placeClips) keys.add(v.outcome || "uncategorized");
-    return Array.from(keys).sort((a, b) =>
-      (outcomeLabel(a) || a).localeCompare(outcomeLabel(b) || b),
+  if (videos && !videos.length) {
+    return (
+      <Empty title="Nothing to learn from yet">
+        Save a replay from Watch, or copy videos into <code>dataset/football/videos</code> on this computer.
+      </Empty>
     );
-  })();
-
-  const showOutcomeFolders =
-    Boolean(browsePlace) &&
-    browseOutcome == null &&
-    outcomeFolders.length > 0 &&
-    browsePlace !== FOLDER_DATASET &&
-    browsePlace !== FOLDER_DEMOS;
-
-  const fileClips = sortClips(
-    !browsePlace
-      ? []
-      : browseOutcome != null
-        ? placeClips.filter((v) => (v.outcome || "uncategorized") === browseOutcome)
-        : showOutcomeFolders
-          ? []
-          : placeClips,
+  }
+  return (
+    <div className="flex h-full min-h-0 max-lg:flex-col">
+      <aside className="flex shrink-0 flex-col border-ink-600 max-lg:h-[36vh] max-lg:border-b lg:w-[300px] lg:border-r">
+        <ClipList videos={videos ?? []} picked={picked} onPick={setPicked} />
+        <Trainer videos={videos ?? []} stats={stats} onStats={setStats} onFinished={refresh} />
+      </aside>
+      {video ? (
+        <Labeller
+          key={video.id}
+          video={video}
+          next={next}
+          onNext={() => next && setPicked(next.id)}
+          onCounts={onCounts}
+        />
+      ) : (
+        <div className="flex-1 bg-ink-950" />
+      )}
+    </div>
   );
+}
 
-  const todoClipCount = videos.filter((v) => !clipProgress(v).complete).length;
-  const doneClipCount = videos.filter((v) => clipProgress(v).complete && v.n_frames > 0).length;
-  const currentClip = videos.find((v) => v.id === videoId) || null;
-
-  function openClipsBrowser() {
-    if (currentClip) {
-      const place = clipPlaceKey(currentClip);
-      setBrowsePlace(place);
-      if (place === FOLDER_DATASET || place === FOLDER_DEMOS) {
-        setBrowseOutcome(null);
-      } else {
-        setBrowseOutcome(currentClip.outcome || "uncategorized");
-      }
-    } else {
-      setBrowsePlace(null);
-      setBrowseOutcome(null);
+function ClipList({
+  videos,
+  picked,
+  onPick,
+}: {
+  videos: TrainVideo[];
+  picked: string;
+  onPick: (id: string) => void;
+}) {
+  const [show, setShow] = useState<"todo" | "done" | "all">("all");
+  const todo = videos.filter((v) => !isDone(v)).length;
+  const groups = useMemo(() => {
+    const out = new Map<string, TrainVideo[]>();
+    for (const v of videos) {
+      if (show !== "all" && isDone(v) !== (show === "done")) continue;
+      const g = groupOf(v);
+      out.set(g, [...(out.get(g) ?? []), v]);
     }
-    setClipsOpen(true);
-  }
-
-  function browseUp() {
-    if (browseOutcome != null) setBrowseOutcome(null);
-    else if (browsePlace != null) setBrowsePlace(null);
-  }
-
-  const nearbyFrames = (() => {
-    if (navFrames.length <= 0) return [] as number[];
-    const radius = 14;
-    const start = Math.max(0, navPos - radius);
-    const end = Math.min(navFrames.length - 1, navPos + radius);
-    return navFrames.slice(start, end + 1);
-  })();
-
-  function onTimelineClick(e: ReactMouseEvent<HTMLCanvasElement>) {
-    if (navFrames.length <= 0) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const k = Math.max(0, Math.min(navFrames.length - 1, Math.floor((x / rect.width) * navFrames.length)));
-    goFrame(navFrames[k]!);
-  }
-
-  const fitW = stageSize.w > 0 ? stageSize.w : undefined;
-  const fitH = stageSize.h > 0 ? stageSize.h : undefined;
+    return [...out].sort(([a], [b]) => a.localeCompare(b));
+  }, [videos, show]);
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-ink-950">
-      {/* Clip picker — one compact row; expand to choose */}
-      <div className="relative z-20 shrink-0 border-b border-ink-700 bg-ink-950">
-        <div className="flex items-center gap-1.5 px-2 py-1">
-          <button
-            type="button"
-            className="flex min-h-7 min-w-0 flex-1 items-center gap-2 rounded border border-ink-700 bg-ink-900 px-2 py-0.5 text-left hover:border-ink-600"
-            onClick={() => (clipsOpen ? setClipsOpen(false) : openClipsBrowser())}
-            title={clipsOpen ? "Hide clips" : "Browse clips"}
-          >
-            {currentClip ? (
-              <>
-                <span
-                  className={`h-2 w-2 shrink-0 rounded-full ${
-                    clipProgress(currentClip).complete
-                      ? "bg-pitch-500"
-                      : clipProgress(currentClip).untouched
-                        ? "bg-amber-warn"
-                        : "bg-steel-400"
-                  }`}
-                />
-                <span
-                  className={`shrink-0 text-[10px] font-semibold uppercase ${
-                    clipProgress(currentClip).complete
-                      ? "text-pitch-400"
-                      : clipProgress(currentClip).untouched
-                        ? "text-amber-warn"
-                        : "text-steel-300"
-                  }`}
-                >
-                  {clipProgress(currentClip).complete
-                    ? "Done"
-                    : clipProgress(currentClip).untouched
-                      ? "Todo"
-                      : "Partial"}
-                </span>
-                <span className="min-w-0 truncate text-[11px] font-medium text-mist-100">
-                  {shortName(currentClip)}
-                </span>
-                <span className="hidden min-w-0 truncate text-[10px] text-mist-500 sm:inline">
-                  {[placeLabel(currentClip.place), outcomeLabel(currentClip.outcome)].filter(Boolean).join(" · ")}
-                </span>
-                <span className="ml-auto shrink-0 tabular-nums text-[10px] text-mist-500">
-                  {clipProgress(currentClip).done}/{clipProgress(currentClip).n || 0}
-                  {clipProgress(currentClip).todo > 0 ? (
-                    <span className="text-amber-warn"> · {clipProgress(currentClip).todo} left</span>
-                  ) : null}
-                </span>
-              </>
-            ) : (
-              <span className="text-[11px] text-mist-500">Choose a clip…</span>
-            )}
-            <span className="shrink-0 text-[10px] text-mist-500">{clipsOpen ? "▴" : "▾"}</span>
-          </button>
-          <span className="hidden shrink-0 tabular-nums text-[10px] text-mist-500 sm:inline">
-            <span className="text-pitch-400">{stats?.with_ball ?? 0}</span>B
-            <span className="mx-1 text-mist-700">·</span>
-            <span className="text-coral-bad">{stats?.negatives ?? 0}</span>N
-          </span>
-          <button
-            type="button"
-            className="btn-secondary min-h-7 shrink-0 px-2 text-[11px]"
-            disabled={!videoId || busy}
-            onClick={() => void onDropStatic()}
-            title="Skip unlabeled frames with no motion — only label movers"
-          >
-            {busy ? "…" : "Drop static"}
-          </button>
-          <button
-            type="button"
-            className="btn-primary min-h-7 shrink-0 px-2.5 text-[11px]"
-            disabled={trainRunning || (stats?.train_images ?? 0) < 1}
-            onClick={() => void onStartTrain()}
-            title={
-              (stats?.train_images ?? 0) < 1
-                ? "Label some Ball / No ball frames first — they save straight to the train set"
-                : `Train on all ${stats?.train_images} saved frames (${stats?.with_ball ?? 0} ball · ${stats?.negatives ?? 0} empty)`
-            }
-          >
-            {trainRunning ? "…" : "Train"}
-          </button>
-        </div>
-
-        {clipsOpen ? (
-          <div className="absolute left-0 right-0 top-full z-30 border-b border-ink-700 bg-ink-950 shadow-lg shadow-black/40">
-            {/* Path bar — like a file browser */}
-            <div className="flex flex-wrap items-center gap-1 border-t border-ink-800 px-2 py-1.5">
-              <button
-                type="button"
-                className="btn-ghost min-h-7 px-2 text-[11px]"
-                disabled={browsePlace == null}
-                onClick={() => browseUp()}
-                title="Go up"
-              >
-                ↑ Up
-              </button>
-              <nav className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto text-[11px]">
-                <button
-                  type="button"
-                  className={`shrink-0 rounded px-1.5 py-0.5 ${
-                    browsePlace == null ? "bg-ink-800 text-mist-100" : "text-steel-300 hover:bg-ink-900"
-                  }`}
-                  onClick={() => {
-                    setBrowsePlace(null);
-                    setBrowseOutcome(null);
-                  }}
-                >
-                  Clips
-                </button>
-                {browsePlace ? (
-                  <>
-                    <span className="shrink-0 text-mist-600">/</span>
+    <>
+      <div className="border-b border-ink-600 p-3">
+        <Segmented
+          size="sm"
+          label="Which clips"
+          options={[
+            { id: "all", title: "All" },
+            { id: "todo", title: `To do ${todo}` },
+            { id: "done", title: `Done ${videos.length - todo}` },
+          ]}
+          value={show}
+          onChange={setShow}
+        />
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        {groups.map(([title, clips]) => (
+          <details key={title} open className="group border-b border-ink-700">
+            <summary className="flex h-10 cursor-pointer list-none items-center justify-between px-4 -outline-offset-2 hover:bg-ink-800 [&::-webkit-details-marker]:hidden">
+              <span className="eyebrow">{title}</span>
+              <ChevronDown size={15} className="text-paper/50 transition-transform group-open:rotate-180" />
+            </summary>
+            <ul>
+              {clips.map((v) => {
+                const on = v.id === picked;
+                return (
+                  <li key={v.id}>
                     <button
                       type="button"
-                      className={`min-w-0 truncate rounded px-1.5 py-0.5 ${
-                        browseOutcome == null ? "bg-ink-800 text-mist-100" : "text-steel-300 hover:bg-ink-900"
-                      }`}
-                      onClick={() => setBrowseOutcome(null)}
+                      aria-current={on || undefined}
+                      onClick={() => onPick(v.id)}
+                      className={cx(
+                        "block w-full border-l-[3px] px-3.5 py-2.5 text-left -outline-offset-2 transition-colors",
+                        on ? "border-l-pitch bg-ink-700" : "border-l-transparent hover:bg-ink-800",
+                      )}
                     >
-                      {folderTitle(browsePlace)}
+                      <span className="flex items-baseline justify-between gap-3">
+                        <span className="truncate font-medium first-letter:uppercase">{nameOf(v)}</span>
+                        <span className={cx("nums shrink-0 text-[12px]", isDone(v) ? "font-semibold text-pitch" : "text-paper/55")}>
+                          {isDone(v) ? "Done" : `${v.todo} left`}
+                        </span>
+                      </span>
+                      <Progress className="mt-2 !h-[3px]" label={`${nameOf(v)} labelled`} value={v.done / (v.n_frames || 1)} />
                     </button>
-                  </>
-                ) : null}
-                {browseOutcome != null ? (
-                  <>
-                    <span className="shrink-0 text-mist-600">/</span>
-                    <span className="min-w-0 truncate rounded bg-ink-800 px-1.5 py-0.5 text-mist-100">
-                      {outcomeLabel(browseOutcome) || (browseOutcome === "uncategorized" ? "Other" : browseOutcome)}
-                    </span>
-                  </>
-                ) : null}
-              </nav>
-              <div className="flex min-h-7 overflow-hidden rounded border border-ink-700 text-[11px]">
-                {(
-                  [
-                    ["all", "All"],
-                    ["todo", `Todo ${todoClipCount}`],
-                    ["done", `Done ${doneClipCount}`],
-                  ] as const
-                ).map(([key, label]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    className={`px-2 py-0.5 ${
-                      progressFilter === key ? "bg-ink-800 text-mist-100" : "text-mist-500 hover:bg-ink-900"
-                    }`}
-                    onClick={() => setProgressFilter(key)}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-              <button
-                type="button"
-                className="btn-ghost min-h-7 px-1.5 text-[11px]"
-                onClick={() => void refreshList()}
-                title="Refresh"
-              >
-                ↻
-              </button>
-              <button type="button" className="btn-ghost min-h-7 px-2 text-[11px]" onClick={() => setClipsOpen(false)}>
-                Close
-              </button>
-            </div>
-
-            {/* Column header */}
-            <div className="grid grid-cols-[minmax(0,1fr)_5.5rem_4.5rem_4rem] gap-2 border-t border-ink-800 bg-ink-900/80 px-3 py-1 text-[10px] font-medium uppercase tracking-wide text-mist-600">
-              <span>Name</span>
-              <span>Status</span>
-              <span className="text-right">Labeled</span>
-              <span className="text-right">Type</span>
-            </div>
-
-            <div className="max-h-[42vh] overflow-y-auto">
-              {videos.length === 0 ? (
-                <div className="px-3 py-3 text-[11px] text-mist-500">
-                  No clips yet. Save from Watch, or drop mp4s in dataset/football/videos/
-                </div>
-              ) : browsePlace == null ? (
-                rootFolders.length === 0 ? (
-                  <div className="px-3 py-3 text-[11px] text-mist-500">No folders</div>
-                ) : (
-                  rootFolders.map((key) => {
-                    const all = videos.filter((v) => clipPlaceKey(v) === key);
-                    const visible = all.filter(matchesProgress);
-                    const todo = all.filter((v) => !clipProgress(v).complete).length;
-                    if (progressFilter !== "all" && visible.length === 0) return null;
-                    return (
-                      <button
-                        key={key}
-                        type="button"
-                        onClick={() => {
-                          setBrowsePlace(key);
-                          setBrowseOutcome(null);
-                        }}
-                        className="grid w-full grid-cols-[minmax(0,1fr)_5.5rem_4.5rem_4rem] items-center gap-2 border-b border-ink-900 px-3 py-2 text-left hover:bg-ink-900/80"
-                      >
-                        <span className="flex min-w-0 items-center gap-2">
-                          <span className="shrink-0 text-[13px] text-amber-warn/90" aria-hidden>
-                            ▣
-                          </span>
-                          <span className="truncate text-xs font-medium text-mist-100">{folderTitle(key)}</span>
-                        </span>
-                        <span className="text-[10px] text-mist-500">
-                          {todo > 0 ? <span className="text-amber-warn">{todo} todo</span> : "done"}
-                        </span>
-                        <span className="text-right text-[10px] tabular-nums text-mist-500">{all.length}</span>
-                        <span className="text-right text-[10px] text-mist-600">Folder</span>
-                      </button>
-                    );
-                  })
-                )
-              ) : showOutcomeFolders ? (
-                outcomeFolders.map((out) => {
-                  const all = placeClips.filter((v) => (v.outcome || "uncategorized") === out);
-                  const todo = all.filter((v) => !clipProgress(v).complete).length;
-                  if (all.length === 0) return null;
-                  return (
-                    <button
-                      key={out}
-                      type="button"
-                      onClick={() => setBrowseOutcome(out)}
-                      className="grid w-full grid-cols-[minmax(0,1fr)_5.5rem_4.5rem_4rem] items-center gap-2 border-b border-ink-900 px-3 py-2 text-left hover:bg-ink-900/80"
-                    >
-                      <span className="flex min-w-0 items-center gap-2">
-                        <span className="shrink-0 text-[13px] text-amber-warn/90" aria-hidden>
-                          ▣
-                        </span>
-                        <span className="truncate text-xs font-medium text-mist-100">
-                          {outcomeLabel(out) || (out === "uncategorized" ? "Other" : out)}
-                        </span>
-                      </span>
-                      <span className="text-[10px] text-mist-500">
-                        {todo > 0 ? <span className="text-amber-warn">{todo} todo</span> : "done"}
-                      </span>
-                      <span className="text-right text-[10px] tabular-nums text-mist-500">{all.length}</span>
-                      <span className="text-right text-[10px] text-mist-600">Folder</span>
-                    </button>
-                  );
-                })
-              ) : fileClips.length === 0 ? (
-                <div className="px-3 py-3 text-[11px] text-mist-500">No clips in this folder</div>
-              ) : (
-                fileClips.map((v) => {
-                  const prog = clipProgress(v);
-                  const active = videoId === v.id;
-                  return (
-                    <button
-                      key={v.id}
-                      type="button"
-                      onClick={() => {
-                        void selectVideo(v.id);
-                        setClipsOpen(false);
-                      }}
-                      className={`grid w-full grid-cols-[minmax(0,1fr)_5.5rem_4.5rem_4rem] items-center gap-2 border-b border-ink-900 px-3 py-2 text-left last:border-b-0 ${
-                        active ? "bg-ink-800" : "hover:bg-ink-900/80"
-                      }`}
-                    >
-                      <span className="flex min-w-0 items-center gap-2">
-                        <span className="shrink-0 text-[12px] text-mist-500" aria-hidden>
-                          ▭
-                        </span>
-                        <span className="truncate text-xs font-medium text-mist-100">{shortName(v)}.mp4</span>
-                      </span>
-                      <span
-                        className={`text-[10px] font-medium ${
-                          prog.complete
-                            ? "text-pitch-400"
-                            : prog.untouched
-                              ? "text-amber-warn"
-                              : "text-steel-300"
-                        }`}
-                      >
-                        {prog.complete ? "Done" : prog.untouched ? "Todo" : "Partial"}
-                      </span>
-                      <span className="text-right text-[10px] tabular-nums text-mist-500">
-                        {prog.done}/{prog.n || 0}
-                      </span>
-                      <span className="truncate text-right text-[10px] text-mist-600">
-                        {outcomeLabel(v.outcome) || (v.source === "folder" ? "video" : v.source || "clip")}
-                      </span>
-                    </button>
-                  );
-                })
-              )}
-            </div>
-          </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </details>
+        ))}
+        {!groups.length && videos.length ? (
+          <p className="px-5 py-10 text-center text-paper/60">
+            {show === "todo" ? "Every clip is labelled." : "No clip is finished yet."}
+          </p>
         ) : null}
       </div>
-      {trainRunning || trainLog.length > 0 ? (
-        <pre className="max-h-8 shrink-0 overflow-auto border-b border-ink-800 px-2 py-0.5 font-mono text-[9px] text-mist-600">
-          {trainLog.slice(-2).join("\n") || "Training…"}
-        </pre>
-      ) : null}
+    </>
+  );
+}
 
-      <div
-        className={`flex h-6 shrink-0 items-center justify-between gap-2 border-b px-2 text-[11px] ${
-          draft
-            ? "border-pitch-500/40 bg-pitch-500/10 text-pitch-400"
-            : clipFullyLabeled
-              ? "border-pitch-500/40 bg-pitch-500/10 text-pitch-400"
-              : "border-ink-700 bg-ink-950 text-mist-500"
-        }`}
+/* ————— Training ————— */
+
+function Trainer({
+  videos,
+  stats,
+  onStats,
+  onFinished,
+}: {
+  videos: TrainVideo[];
+  stats: TrainStats | null;
+  onStats: (s: TrainStats) => void;
+  onFinished: () => void;
+}) {
+  const { show } = useToasts();
+  const { busy, run } = useRun();
+  const [job, setJob] = useState<TrainJob | null>(null);
+  const wasRunning = useRef(false);
+
+  const check = useCallback(async () => {
+    const st = await getTrainStatus();
+    setJob(st);
+    onStats(st.stats);
+    if (wasRunning.current && !st.running) {
+      onFinished();
+      show(
+        st.last?.ok
+          ? { kind: "success", title: "Ball finder trained", detail: "WrenEye uses it from the next call." }
+          : { kind: "error", title: "Training stopped early", detail: st.log_tail.at(-1) },
+      );
+    }
+    wasRunning.current = st.running;
+  }, [onFinished, onStats, show]);
+
+  useEffect(() => void check().catch(() => undefined), [check]);
+  const running = !!job?.running;
+  useEffect(() => {
+    if (!running) return;
+    const id = window.setInterval(() => void check().catch(() => undefined), 1500);
+    return () => window.clearInterval(id);
+  }, [running, check]);
+
+  // Labelled pictures count even before they're copied into the training folder
+  const balls = Math.max(stats?.with_ball ?? 0, videos.reduce((n, v) => n + v.ball, 0));
+  const empties = Math.max(stats?.negatives ?? 0, videos.reduce((n, v) => n + v.negative, 0));
+  const lastLine = job?.log_tail.at(-1);
+
+  return (
+    <section aria-label="Training" className="flex flex-col gap-3 border-t border-ink-600 p-4">
+      <div className="flex gap-6">
+        <div>
+          <div className="nums text-xl font-bold text-pitch">{balls}</div>
+          <div className="text-[13px] text-paper/60">with a ball</div>
+        </div>
+        <div>
+          <div className="nums text-xl font-bold text-bad">{empties}</div>
+          <div className="text-[13px] text-paper/60">without</div>
+        </div>
+      </div>
+      {running ? (
+        <div role="status">
+          <div className="h-1 overflow-hidden bg-ink-600">
+            <div className="sweep h-full w-1/4 bg-pitch" />
+          </div>
+          <p className="mt-2 truncate text-[13px] text-paper/60" title={job?.log_tail.join("\n")}>
+            {lastLine || "Starting…"}
+          </p>
+        </div>
+      ) : null}
+      <Button
+        look={running ? "secondary" : "primary"}
+        off={busy || running || (balls < 1 && "Box the ball in some pictures first")}
+        onClick={() =>
+          void run(async () => {
+            await startTrain();
+            wasRunning.current = true;
+            await check();
+          }, "Training started")
+        }
       >
-        <span className="min-w-0 truncate">{hint}</span>
-        <span
-          className="shrink-0 tabular-nums text-mist-400"
-          title={nFrames ? `Raw frame ${frameI + 1} of ${nFrames}` : undefined}
-        >
-          {navFrames.length ? `${navPos + 1}/${navFrames.length}` : "—"}
-          {lastResult ? ` · ${lastResult}` : ""}
-        </span>
-      </div>
+        <GraduationCap size={17} /> {running ? "Training…" : stats?.model_exists ? "Train again" : "Train the ball finder"}
+      </Button>
+    </section>
+  );
+}
 
-      {clipFullyLabeled ? (
-        <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-pitch-500/30 bg-pitch-500/10 px-2 py-1.5">
-          <span className="text-[11px] font-medium text-pitch-400">
-            Clip done — labels saved
-            {nextUnfinishedClip ? ` · next up: ${shortName(nextUnfinishedClip)}` : ""}
+/* ————— Labelling ————— */
+
+function Labeller({
+  video,
+  next,
+  onNext,
+  onCounts,
+}: {
+  video: TrainVideo;
+  next: TrainVideo | null;
+  onNext: () => void;
+  onCounts: (id: string, c: { ball: number; negative: number; skip: number; done: number; todo: number }) => void;
+}) {
+  const { show } = useToasts();
+  const { busy, run } = useRun();
+  const id = video.id;
+  const total = video.n_frames;
+  const [marks, setMarks] = useState<Marks | null>(null);
+  const [frame, setFrame] = useState(0);
+  const live = useRef({ marks: {} as Marks, frame: 0 });
+  live.current = { marks: marks ?? {}, frame };
+
+  const firstTodo = useCallback(
+    (from: number, m: Marks) => {
+      for (let k = 0; k < total; k++) if (!m[(from + k) % total]) return (from + k) % total;
+      return null;
+    },
+    [total],
+  );
+
+  const load = useCallback(async () => {
+    const data = await getTrainLabels(id);
+    const out: Marks = {};
+    for (const [i, status] of Object.entries(data.labels)) out[+i] = { status, boxes: data.boxes[i] ?? [] };
+    setMarks(out);
+    return out;
+  }, [id]);
+
+  useEffect(() => {
+    let live = true;
+    load()
+      .then((m) => live && setFrame(firstTodo(0, m) ?? 0))
+      .catch((e) => {
+        if (!live) return;
+        setMarks({});
+        show(errorToast(e));
+      });
+    return () => {
+      live = false;
+    };
+  }, [load, firstTodo, show]);
+
+  const counts = useMemo(() => {
+    const c = { ball: 0, negative: 0, skip: 0, done: 0, todo: 0 };
+    for (const m of Object.values(marks ?? {})) {
+      c.done++;
+      if (m.status === "ball" || m.status === "negative" || m.status === "skip") c[m.status]++;
+    }
+    c.todo = Math.max(0, total - c.done);
+    return c;
+  }, [marks, total]);
+  useEffect(() => {
+    if (marks) onCounts(id, counts);
+  }, [id, marks, counts, onCounts]);
+
+  // Skipped pictures drop out of the timeline
+  const kept = useMemo(() => {
+    const out: number[] = [];
+    for (let i = 0; i < total; i++) if (marks?.[i]?.status !== "skip") out.push(i);
+    return out;
+  }, [marks, total]);
+  const at = nearest(kept, frame);
+
+  const move = useCallback(
+    (by: number) => {
+      const i = kept[Math.min(kept.length - 1, Math.max(0, nearest(kept, live.current.frame) + by))];
+      if (i !== undefined) setFrame(i);
+      return i;
+    },
+    [kept],
+  );
+
+  /* Holding an arrow plays the clip as fast as the pictures arrive, up to 15 a second */
+  const holding = useRef(0);
+  const stop = useCallback(() => {
+    holding.current = 0;
+  }, []);
+  const moveRef = useRef(move);
+  moveRef.current = move;
+  const keptRef = useRef(kept);
+  keptRef.current = kept;
+  const hold = (dir: number) => {
+    if (holding.current === dir) return;
+    holding.current = dir;
+    move(dir);
+    const run = async () => {
+      if (holding.current !== dir) return;
+      const start = performance.now();
+      const pos = nearest(keptRef.current, live.current.frame) + dir;
+      const i = keptRef.current[pos];
+      if (i === undefined) return stop();
+      await loadFrame(trainFrameUrl(id, i)).catch(() => undefined);
+      if (holding.current !== dir) return;
+      setFrame(i);
+      window.setTimeout(run, Math.max(0, RUN_MS - (performance.now() - start)));
+    };
+    window.setTimeout(run, HOLD_MS);
+  };
+  useEffect(() => {
+    const up = (e: KeyboardEvent) => e.key.startsWith("Arrow") && stop();
+    window.addEventListener("keyup", up);
+    window.addEventListener("blur", stop);
+    return () => {
+      stop();
+      window.removeEventListener("keyup", up);
+      window.removeEventListener("blur", stop);
+    };
+  }, [stop]);
+
+  useEffect(() => {
+    if (!marks) return;
+    const dir = holding.current || 1;
+    const urls = Array.from({ length: AHEAD }, (_, k) => kept[at + dir * (k + 1)])
+      .filter((i) => i !== undefined)
+      .map((i) => trainFrameUrl(id, i));
+    preload(urls);
+  }, [id, at, kept, marks]);
+
+  /**
+   * Shown at once and saved behind the scenes, in order. A picture that already
+   * had a label is a correction, so stay on it to see the change.
+   */
+  const saving = useRef<Promise<unknown>>(Promise.resolve());
+  const apply = (action: TrainAction, box: Box | null = null) => {
+    if (!marks) return;
+    stop();
+    const i = frame;
+    const fixing = !!marks[i];
+    if (action === "clear" && !fixing) return;
+    const after = { ...marks };
+    if (action === "clear") delete after[i];
+    else {
+      after[i] = {
+        status: action,
+        boxes: box ? [[box.x + box.w / 2, box.y + box.h / 2, box.w, box.h]] : [],
+      };
+    }
+    setMarks(after);
+    if (!fixing || action === "skip") setFrame(firstTodo(i + 1, after) ?? i);
+    saving.current = saving.current
+      .then(() => postTrainLabel(id, i, action, box))
+      .catch((e) => {
+        show(errorToast(e));
+        return load(); // back to what is really saved
+      });
+  };
+
+  const skipStill = () =>
+    void run(async () => {
+      await saving.current;
+      const res = await postTrainSkipStatic(id);
+      const m = await load();
+      setFrame(firstTodo(0, m) ?? frame);
+      show({
+        kind: "success",
+        title: res.skipped ? `Skipped ${res.skipped} still pictures` : "Nothing to skip",
+        detail: res.kept_todo ? `${res.kept_todo} left to label.` : undefined,
+      });
+    });
+
+  const status = marks?.[frame]?.status ?? "";
+  const done = !!marks && counts.todo === 0;
+  const goOn = () => {
+    const i = marks && firstTodo(frame + 1, marks);
+    if (i !== null) setFrame(i);
+    else if (next) onNext();
+  };
+
+  useKeys({
+    ArrowRight: () => hold(1),
+    ArrowLeft: () => hold(-1),
+    n: () => apply("negative"),
+    s: () => apply("skip"),
+    " ": () => apply("skip"),
+    Delete: () => apply("clear"),
+    Backspace: () => apply("clear"),
+    Tab: goOn,
+  });
+
+  return (
+    <section className="flex min-h-0 min-w-0 flex-1 flex-col" aria-label="Label pictures">
+      <div className="flex min-h-14 shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b border-ink-600 px-4 py-2">
+        <div className="min-w-0">
+          <span className="font-semibold">
+            <span className="inline-block first-letter:uppercase">{nameOf(video)}</span>
           </span>
-          <button
-            type="button"
-            className="btn-primary min-h-7 px-2.5 text-[11px]"
-            onClick={() => goNextClip()}
-            title="Tab"
-          >
-            {nextUnfinishedClip ? "Next clip" : nextAnyClip ? "Next clip" : "Choose clip"}
-          </button>
-          {(stats?.train_images ?? 0) >= 1 ? (
-            <button
-              type="button"
-              className="btn-secondary min-h-7 px-2 text-[11px]"
-              disabled={trainRunning}
-              onClick={() => void onStartTrain()}
-              title={`Train on all ${stats?.train_images} labeled frames`}
-            >
-              {trainRunning ? "Training…" : `Train (${stats?.train_images})`}
-            </button>
+          {video.outcome && video.outcome !== "uncategorized" ? (
+            <span className="ml-3 text-[13px] text-paper/60">{callInfo(video.outcome).title}</span>
           ) : null}
-          <button
-            type="button"
-            className="btn-ghost min-h-7 px-2 text-[11px]"
-            onClick={() => setClipsOpen(true)}
-          >
-            Browse
-          </button>
         </div>
-      ) : null}
+        <p className="text-[13px] text-paper/60 max-xl:hidden">
+          Drag a box tightly around the ball. No ball? Press <kbd>N</kbd>. Can’t tell? <kbd>Space</kbd>
+        </p>
+        <div className="ml-auto flex gap-2">
+          <Button
+            size="sm"
+            off={busy || (done && "Every picture is labelled")}
+            title="Skip every picture in which nothing moves"
+            onClick={skipStill}
+          >
+            <Wind size={15} /> {busy ? "Looking…" : "Skip still pictures"}
+          </Button>
+          <Button size="sm" look={done ? "primary" : "secondary"} off={!next && "This is the last clip to do"} onClick={onNext}>
+            Next clip <SkipForward size={15} />
+          </Button>
+        </div>
+      </div>
 
-      {/* Full FOV stage — letterbox, never crop */}
-      <div ref={stageRef} className="relative min-h-0 min-w-0 flex-1 overflow-hidden bg-black">
-        {videoId && nFrames > 0 ? (
-          <div className="absolute inset-0 flex items-center justify-center">
-            <div
-              className="relative max-h-full max-w-full cursor-none touch-none"
-              style={{
-                lineHeight: 0,
-                maxWidth: fitW,
-                maxHeight: fitH,
-              }}
-              onPointerDown={onPointerDown}
-              onPointerMove={onPointerMove}
-              onPointerUp={onPointerUp}
-              onPointerCancel={onPointerUp}
-              onPointerLeave={onPointerLeave}
-            >
-              {paintSrc ? (
-                <img
-                  ref={imgRef}
-                  src={paintSrc}
-                  alt={`Frame ${paintFrameI + 1}`}
-                  className="block max-h-full max-w-full select-none object-contain"
-                  style={{
-                    width: "auto",
-                    height: "auto",
-                    maxWidth: fitW ?? "100%",
-                    maxHeight: fitH ?? "100%",
-                    objectFit: "contain",
-                  }}
-                  draggable={false}
-                />
-              ) : (
-                <div className="px-4 py-8 text-xs text-mist-500">Loading…</div>
-              )}
-              {loadSrc && loadSrc !== paintSrc ? (
-                <img
-                  src={loadSrc}
-                  alt=""
-                  data-frame={frameI}
-                  className="pointer-events-none absolute left-0 top-0 h-px w-px opacity-0"
-                  draggable={false}
-                  onLoad={(e) => {
-                    const fi = Number(e.currentTarget.dataset.frame);
-                    setPaintSrc(e.currentTarget.currentSrc || e.currentTarget.src);
-                    if (Number.isFinite(fi)) setPaintFrameI(fi);
-                  }}
-                />
-              ) : null}
-              {/* Full-frame black dotted guides + small fixed green tip */}
-              {cursor && !draft ? (
+      <Canvas id={id} frame={frame} mark={marks?.[frame]} onBox={(b) => apply("ball", b)}>
+        {done ? (
+          <div className="pointer-events-none absolute inset-x-0 top-4 z-10 flex justify-center">
+            <Notice tone="good" className="rise !bg-ink-900">
+              <span className="font-semibold text-paper">Clip finished.</span>{" "}
+              {next ? (
                 <>
-                  <svg
-                    className="pointer-events-none absolute inset-0 h-full w-full overflow-visible"
-                    aria-hidden
-                  >
-                    <line
-                      x1="0%"
-                      y1={`${cursor.y * 100}%`}
-                      x2="100%"
-                      y2={`${cursor.y * 100}%`}
-                      stroke="rgba(0,0,0,0.8)"
-                      strokeWidth="2"
-                      strokeDasharray="6 8"
-                    />
-                    <line
-                      x1={`${cursor.x * 100}%`}
-                      y1="0%"
-                      x2={`${cursor.x * 100}%`}
-                      y2="100%"
-                      stroke="rgba(0,0,0,0.8)"
-                      strokeWidth="2"
-                      strokeDasharray="6 8"
-                    />
-                  </svg>
-                  <svg
-                    className="pointer-events-none absolute overflow-visible"
-                    width="40"
-                    height="40"
-                    viewBox="0 0 40 40"
-                    style={{
-                      left: `${cursor.x * 100}%`,
-                      top: `${cursor.y * 100}%`,
-                      transform: "translate(-50%, -50%)",
-                    }}
-                    aria-hidden
-                  >
-                    <line x1="16" y1="20" x2="18.5" y2="20" stroke="#3dbf6e" strokeWidth="1.25" />
-                    <line x1="21.5" y1="20" x2="24" y2="20" stroke="#3dbf6e" strokeWidth="1.25" />
-                    <line x1="20" y1="16" x2="20" y2="18.5" stroke="#3dbf6e" strokeWidth="1.25" />
-                    <line x1="20" y1="21.5" x2="20" y2="24" stroke="#3dbf6e" strokeWidth="1.25" />
-                  </svg>
+                  Press <kbd>Tab</kbd> for the next one.
                 </>
-              ) : null}
-              {draft ? (
-                <svg
-                  className="pointer-events-none absolute inset-0 h-full w-full overflow-visible"
-                  aria-hidden
-                >
-                  <line
-                    x1="0%"
-                    y1={`${draft.y * 100}%`}
-                    x2="100%"
-                    y2={`${draft.y * 100}%`}
-                    stroke="rgba(0,0,0,0.8)"
-                    strokeWidth="2"
-                    strokeDasharray="6 8"
-                  />
-                  <line
-                    x1="0%"
-                    y1={`${(draft.y + draft.h) * 100}%`}
-                    x2="100%"
-                    y2={`${(draft.y + draft.h) * 100}%`}
-                    stroke="rgba(0,0,0,0.7)"
-                    strokeWidth="2"
-                    strokeDasharray="6 8"
-                  />
-                  <line
-                    x1={`${draft.x * 100}%`}
-                    y1="0%"
-                    x2={`${draft.x * 100}%`}
-                    y2="100%"
-                    stroke="rgba(0,0,0,0.8)"
-                    strokeWidth="2"
-                    strokeDasharray="6 8"
-                  />
-                  <line
-                    x1={`${(draft.x + draft.w) * 100}%`}
-                    y1="0%"
-                    x2={`${(draft.x + draft.w) * 100}%`}
-                    y2="100%"
-                    stroke="rgba(0,0,0,0.7)"
-                    strokeWidth="2"
-                    strokeDasharray="6 8"
-                  />
-                </svg>
-              ) : null}
-              {displayBoxes.map((b, idx) => (
-                <div
-                  key={idx}
-                  className={`pointer-events-none absolute border-2 ${
-                    draft ? "border-pitch-400 bg-pitch-500/15" : "border-pitch-500 bg-pitch-500/10"
-                  }`}
-                  style={{
-                    left: `${b.x * 100}%`,
-                    top: `${b.y * 100}%`,
-                    width: `${b.w * 100}%`,
-                    height: `${b.h * 100}%`,
-                  }}
-                />
-              ))}
-            </div>
+              ) : (
+                "That was the last one, so train the ball finder."
+              )}
+            </Notice>
           </div>
-        ) : (
-          <div className="flex h-full items-center justify-center px-4 text-center text-xs text-mist-500">
-            {videos.length === 0
-              ? "No clips yet. Save from Watch, or drop mp4s in dataset/football/videos/"
-              : "Pick a clip"}
-          </div>
-        )}
-      </div>
+        ) : null}
+      </Canvas>
 
-      {/* Actions — one compact row (Skip / No ball / redraw also fix labeled frames) */}
-      <div className="flex h-8 shrink-0 items-center gap-1 border-t border-ink-700 bg-ink-950 px-1.5">
-        <span
-          className={`w-14 shrink-0 text-[11px] font-medium ${
-            frameStatus === "ball"
-              ? "text-pitch-400"
-              : frameStatus === "negative"
-                ? "text-coral-bad"
-                : frameStatus === "skip"
-                  ? "text-mist-500"
-                  : "text-amber-warn"
-          }`}
-          title={frameStatus ? "This frame is labeled — change it with the buttons or redraw" : "Not labeled yet"}
-        >
-          {statusWord(frameStatus)}
+      <Strip kept={kept} marks={marks ?? {}} at={at} onPick={setFrame} />
+      <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2.5">
+        <div className="flex gap-1">
+          <Button icon look="ghost" aria-label="Back one picture" title="Back one picture (←)" onClick={() => move(-1)}>
+            <ChevronLeft size={20} />
+          </Button>
+          <Button icon look="ghost" aria-label="Forward one picture" title="Forward one picture (→)" onClick={() => move(1)}>
+            <ChevronRight size={20} />
+          </Button>
+        </div>
+        <span className="nums w-24 text-[13px] text-paper/60">
+          {kept.length ? at + 1 : 0} / {kept.length}
         </span>
-        <button
-          type="button"
-          className="btn-ghost min-h-7 px-1.5 text-xs"
-          disabled={!videoId || busy}
-          onClick={() => {
-            const nxt = stepKept(frameI, -1);
-            if (nxt != null) goFrame(nxt);
-          }}
-        >
-          ←
-        </button>
-        <button
-          type="button"
-          className="btn-ghost min-h-7 px-1.5 text-xs"
-          disabled={!videoId || busy}
-          onClick={() => {
-            const nxt = stepKept(frameI, 1);
-            if (nxt != null) goFrame(nxt);
-          }}
-        >
-          →
-        </button>
-        <button
-          type="button"
-          className="btn-secondary min-h-7 px-2 text-[11px]"
-          disabled={!videoId || busy}
-          onClick={() => void apply("skip")}
-          title={frameStatus ? "Change this frame to Skip (Space)" : "Skip (Space)"}
-        >
-          {frameStatus && frameStatus !== "skip" ? "→ Skip" : "Skip"}
-        </button>
-        <button
-          type="button"
-          className="btn-danger min-h-7 px-2 text-[11px]"
-          disabled={!videoId || busy}
-          onClick={() => void apply("negative")}
-          title={frameStatus ? "Change this frame to No ball (N)" : "No ball (N)"}
-        >
-          {frameStatus && frameStatus !== "negative" ? "→ No ball" : "No ball"}
-        </button>
-        <button
-          type="button"
-          className="btn-primary min-h-7 px-2 text-[11px]"
-          disabled={!videoId || busy || !(draft && draft.w >= 0.008 && draft.h >= 0.008)}
-          onClick={() => draft && void apply("ball", draft)}
-          title={frameStatus ? "Replace label with this ball box (Enter)" : "Release box or Enter"}
-        >
-          {frameStatus && frameStatus !== "ball" ? "→ Ball" : "Ball"}
-        </button>
-        {frameStatus ? (
-          <button
-            type="button"
-            className="btn-ghost min-h-7 px-2 text-[11px] text-mist-400"
-            disabled={!videoId || busy}
-            onClick={() => void apply("clear", null, false)}
-            title="Clear label (Delete) — frame becomes todo again"
-          >
-            Clear
-          </button>
-        ) : null}
-        {labelCounts.todo > 0 ? (
-          <button
-            type="button"
-            className="btn-ghost ml-auto min-h-7 px-2 text-[11px]"
-            disabled={!videoId || busy}
-            onClick={() => void jumpTodo(videoId, frameI)}
-            title="Tab — next unlabeled frame"
-          >
-            Next todo
-          </button>
-        ) : null}
-        <button
-          type="button"
-          className={`min-h-7 px-2 text-[11px] ${
-            clipFullyLabeled ? "btn-primary" : "btn-ghost"
-          } ${labelCounts.todo > 0 ? "" : "ml-auto"}`}
-          disabled={!videoId || busy || videos.length < 2}
-          onClick={() => goNextClip()}
-          title={
-            clipFullyLabeled
-              ? "Tab — go to the next clip"
-              : "Done with the frames you want on this clip? Jump to the next one"
-          }
-        >
-          Next clip
-        </button>
-      </div>
-
-      {/* Timeline */}
-      <div className="shrink-0 border-t border-ink-700 bg-ink-950 px-2 py-1.5">
-        <div className="mb-1 flex items-center justify-between gap-2 text-[10px] text-mist-500">
-          <span className="tabular-nums">
-            <span className="text-pitch-400">{labelCounts.ball}</span>B
-            <span className="mx-1 text-mist-700">·</span>
-            <span className="text-coral-bad">{labelCounts.negative}</span>N
-            <span className="mx-1 text-mist-700">·</span>
-            <span className="text-mist-400">{labelCounts.skip}</span>S
-            <span className="mx-1 text-mist-700">·</span>
-            <span className="text-amber-warn">{labelCounts.todo}</span> left
-            <span className="ml-1 text-mist-600">({donePct}%)</span>
+        <div className="flex gap-2">
+          <Button off={!marks} onClick={() => apply("negative")} title="No ball in this picture (N)">
+            <Ban size={16} className="text-bad" /> No ball
+          </Button>
+          <Button off={!marks} onClick={() => apply("skip")} title="Leave this picture out (Space)">
+            <FastForward size={16} /> Skip
+          </Button>
+          {status ? (
+            <Button look="ghost" onClick={() => apply("clear")} title="Clear this label (Delete)">
+              <Eraser size={16} /> Clear
+            </Button>
+          ) : null}
+        </div>
+        <span className={cx("flex items-center gap-1.5 font-semibold", STATUS[status]?.text ?? "text-paper/55")}>
+          {status ? <Check size={16} strokeWidth={3} /> : null}
+          {STATUS[status]?.title ?? "Not labelled"}
+        </span>
+        <span className="nums ml-auto flex gap-4 text-[13px] text-paper/60">
+          <span>
+            <b className="text-pitch">{counts.ball}</b> ball
           </span>
-            <span className="text-mist-600">Fix anytime · Del clear</span>
-        </div>
-        <canvas
-          ref={timelineRef}
-          className="block w-full cursor-pointer border border-ink-700 bg-ink-800"
-          style={{ height: 18 }}
-          onClick={onTimelineClick}
-        />
-        <div ref={stripRef} className="mt-1 flex gap-0.5 overflow-x-auto" style={{ scrollbarWidth: "thin" }}>
-          {nearbyFrames.map((i) => {
-            const st = labelMap[i] || "";
-            const active = i === frameI;
-            const letterFg =
-              st === "ball" ? "text-ink-950" : st === "negative" || st === "skip" ? "text-white" : "text-mist-500";
-            return (
-              <button
-                key={i}
-                type="button"
-                data-frame={i}
-                title={`Frame ${i + 1} · ${statusWord(st)}`}
-                onClick={() => goFrame(i)}
-                className={`flex h-8 w-7 shrink-0 flex-col items-center justify-center border text-[9px] tabular-nums ${statusColor(st)} ${
-                  active ? "border-steel-400 ring-1 ring-steel-400" : "border-ink-700"
-                }`}
-              >
-                <span className={`font-bold leading-none ${letterFg}`}>{statusLetter(st)}</span>
-                <span className={`leading-none opacity-80 ${letterFg}`}>{i + 1}</span>
-              </button>
-            );
-          })}
-        </div>
-        <input
-          type="range"
-          className="mt-1 h-1 w-full cursor-pointer accent-steel-500"
-          min={0}
-          max={Math.max(0, navFrames.length - 1)}
-          value={navPos}
-          disabled={navFrames.length <= 0}
-          onChange={(e) => {
-            const i = navFrames[Number(e.target.value)];
-            if (i != null) goFrame(i);
-          }}
-        />
+          <span>
+            <b className="text-bad">{counts.negative}</b> no ball
+          </span>
+          <span>
+            <b className="text-paper">{counts.todo}</b> left
+          </span>
+        </span>
       </div>
+    </section>
+  );
+}
+
+/** Position in `sorted` of the first entry at or after `value`, or the last one. */
+function nearest(sorted: number[], value: number) {
+  let lo = 0;
+  let hi = sorted.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (sorted[mid] < value) lo = mid + 1;
+    else hi = mid;
+  }
+  return Math.max(0, lo);
+}
+
+/** The picture, taking a dragged box. Keeps the last picture up until the next is ready. */
+function Canvas({
+  id,
+  frame,
+  mark,
+  onBox,
+  children,
+}: {
+  id: string;
+  frame: number;
+  mark: Mark | undefined;
+  onBox: (box: Box) => void;
+  children?: React.ReactNode;
+}) {
+  const host = useRef<HTMLDivElement>(null);
+  const [space, setSpace] = useState({ w: 0, h: 0 });
+  const [shown, setShown] = useState<{ frame: number; src: string; aspect: number } | null>(null);
+  const [broken, setBroken] = useState(false);
+  const [cursor, setCursor] = useState<{ x: number; y: number } | null>(null);
+  const [draft, setDraft] = useState<Box | null>(null);
+  const from = useRef<{ x: number; y: number } | null>(null);
+
+  useEffect(() => {
+    const ro = new ResizeObserver(([e]) => setSpace({ w: e.contentRect.width, h: e.contentRect.height }));
+    if (host.current) ro.observe(host.current);
+    return () => ro.disconnect();
+  }, []);
+
+  useEffect(() => {
+    let wanted = true;
+    const src = trainFrameUrl(id, frame);
+    from.current = null;
+    setDraft(null);
+    loadFrame(src)
+      .then((img) => {
+        if (!wanted) return;
+        setBroken(false);
+        setShown({ frame, src, aspect: img.naturalWidth / img.naturalHeight });
+      })
+      .catch(() => wanted && setBroken(true));
+    return () => {
+      wanted = false;
+    };
+  }, [id, frame]);
+
+  // A box belongs to the picture it was drawn on, never to the one still loading
+  const ready = shown?.frame === frame && !broken;
+  const w = shown ? Math.min(space.w, space.h * shown.aspect) : 0;
+  const h = shown ? w / shown.aspect : 0;
+
+  const point = (e: PointerEvent) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    const clamp = (v: number) => Math.min(1, Math.max(0, v));
+    return { x: clamp((e.clientX - r.left) / r.width), y: clamp((e.clientY - r.top) / r.height) };
+  };
+  const finish = () => {
+    from.current = null;
+    setDraft(null);
+    if (draft && ready && draft.w >= MIN_BOX && draft.h >= MIN_BOX) onBox(draft);
+  };
+
+  const boxes = draft
+    ? [draft]
+    : ready
+      ? (mark?.boxes ?? []).map(([cx, cy, bw, bh]) => ({ x: cx - bw / 2, y: cy - bh / 2, w: bw, h: bh }))
+      : [];
+  const guides = draft
+    ? { x: [draft.x, draft.x + draft.w], y: [draft.y, draft.y + draft.h] }
+    : cursor
+      ? { x: [cursor.x], y: [cursor.y] }
+      : null;
+  const pct = (v: number) => `${v * 100}%`;
+
+  return (
+    <div ref={host} className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-ink-950">
+      {children}
+      {broken ? (
+        <p className="text-paper/60">This picture won’t load.</p>
+      ) : shown ? (
+        <div
+          className="relative shrink-0 cursor-none touch-none"
+          style={{ width: w, height: h }}
+          onPointerDown={(e) => {
+            if (e.button !== 0 || !ready) return;
+            e.currentTarget.setPointerCapture(e.pointerId);
+            from.current = point(e);
+            setDraft({ ...from.current, w: 0, h: 0 });
+          }}
+          onPointerMove={(e) => {
+            const p = point(e);
+            setCursor(p);
+            const o = from.current;
+            if (o) {
+              setDraft({
+                x: Math.min(o.x, p.x),
+                y: Math.min(o.y, p.y),
+                w: Math.abs(p.x - o.x),
+                h: Math.abs(p.y - o.y),
+              });
+            }
+          }}
+          onPointerUp={finish}
+          onPointerCancel={() => {
+            from.current = null;
+            setDraft(null);
+          }}
+          onPointerLeave={() => !from.current && setCursor(null)}
+        >
+          <img src={shown.src} alt={`Picture ${shown.frame + 1}`} draggable={false} className="size-full select-none" />
+          <svg className="pointer-events-none absolute inset-0 size-full overflow-visible" aria-hidden>
+            {guides ? (
+              // White on black, so the lines show on any picture
+              ["#000", "#fff"].map((color, k) => (
+                <g key={color} stroke={color} strokeDasharray="5 5" strokeDashoffset={5 * k} opacity="0.75">
+                  {guides.x.map((v) => (
+                    <line key={`x${v}`} x1={pct(v)} x2={pct(v)} y1="0" y2="100%" />
+                  ))}
+                  {guides.y.map((v) => (
+                    <line key={`y${v}`} y1={pct(v)} y2={pct(v)} x1="0" x2="100%" />
+                  ))}
+                </g>
+              ))
+            ) : null}
+            {boxes.map((b, i) => (
+              <rect
+                key={i}
+                x={pct(b.x)}
+                y={pct(b.y)}
+                width={pct(b.w)}
+                height={pct(b.h)}
+                fill="#5fd68a"
+                fillOpacity="0.12"
+                stroke="#5fd68a"
+                strokeWidth="2"
+              />
+            ))}
+          </svg>
+        </div>
+      ) : (
+        <p className="text-paper/55">Loading…</p>
+      )}
+    </div>
+  );
+}
+
+/** Every picture still in play, coloured by its label. Drag to move. */
+function Strip({
+  kept,
+  marks,
+  at,
+  onPick,
+}: {
+  kept: number[];
+  marks: Marks;
+  at: number;
+  onPick: (frame: number) => void;
+}) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    const ro = new ResizeObserver(([e]) => setWidth(e.contentRect.width));
+    if (canvas.current) ro.observe(canvas.current);
+    return () => ro.disconnect();
+  }, []);
+
+  useEffect(() => {
+    const el = canvas.current;
+    const ctx = el?.getContext("2d");
+    if (!el || !ctx || !width) return;
+    const dpr = window.devicePixelRatio || 1;
+    el.width = width * dpr;
+    el.height = 28 * dpr;
+    const step = el.width / Math.max(1, kept.length);
+    kept.forEach((i, k) => {
+      ctx.fillStyle = STATUS[marks[i]?.status]?.color ?? "#1f231f";
+      const x = Math.floor(k * step);
+      ctx.fillRect(x, 0, Math.max(1, Math.ceil(step) - (step > 5 * dpr ? dpr : 0)), el.height);
+    });
+  }, [kept, marks, width]);
+
+  const pick = (e: PointerEvent) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    const k = Math.floor(((e.clientX - r.left) / r.width) * kept.length);
+    const i = kept[Math.min(kept.length - 1, Math.max(0, k))];
+    if (i !== undefined) onPick(i);
+  };
+
+  return (
+    <div
+      className="relative h-7 shrink-0 cursor-pointer touch-none border-y border-ink-600 bg-ink-850"
+      onPointerDown={(e) => {
+        e.currentTarget.setPointerCapture(e.pointerId);
+        pick(e);
+      }}
+      onPointerMove={(e) => e.currentTarget.hasPointerCapture(e.pointerId) && pick(e)}
+    >
+      <canvas ref={canvas} className="block size-full" />
+      {kept.length ? (
+        <div
+          className="pointer-events-none absolute -inset-y-1 w-1 -translate-x-1/2 border border-ink-900 bg-paper"
+          style={{ left: `${(100 * (at + 0.5)) / kept.length}%`, width: 6 }}
+        />
+      ) : null}
     </div>
   );
 }

@@ -83,6 +83,7 @@ from ultralytics import YOLO
 from wreneye.auto_exposure import try_set
 from wreneye import stereo_config as cfg
 from wreneye.cam_angles import stereo_projs
+from wreneye.fsio import write_json_atomic
 from wreneye.sky_motion import SkyMotionDetector
 from wreneye.stereo_calibrate import (
     project_world,
@@ -110,6 +111,9 @@ POST_CENTER_EPS_M = 0.03
 # Football ~22 cm diameter — POINT needs the whole ball inside the posts.
 # Prefer stereo_config.BALL_RADIUS_M (from settings ball_diameter_m) at Call time.
 BALL_RADIUS_M = 0.11
+# Uprights are this thick, measured outwards from ±baseline/2 (their inner faces).
+# apply_settings() sets it for the goal in use.
+POST_WIDTH_M = 0.03
 REPROJ_MAX_PX = 40.0          # reject 3D if it doesn't land on both detections
 CALL_LATCH_S = 1.2
 NEAR_PLANE_Z_M = 1.25         # |Z| below this → YOLO every NEAR_STRIDE frames
@@ -2743,17 +2747,20 @@ def inside_posts(x: float, baseline: float, radius: float = 0.0) -> bool:
     return abs(float(x)) + r <= half - 1e-6
 
 
-def outside_posts(x: float, baseline: float, radius: float = 0.0) -> bool:
-    """True if the whole ball is clear outside the posts."""
+def outside_posts(
+    x: float, baseline: float, radius: float = 0.0, post_width: float | None = None,
+) -> bool:
+    """True if the whole ball is clear outside the posts, past their outer faces."""
     half = baseline / 2.0
     r = float(radius)
     if r <= 1e-9:
         return abs(float(x)) > half + POST_CENTER_EPS_M
-    return abs(float(x)) - r >= half + 1e-6
+    w = POST_WIDTH_M if post_width is None else float(post_width)
+    return abs(float(x)) - r >= half + w + 1e-6
 
 
 def on_post_line(x: float, baseline: float, radius: float = 0.0) -> bool:
-    """Ball disk overlaps an upright at X=±baseline/2."""
+    """Ball disk overlaps an upright, which starts at X=±baseline/2."""
     return (not inside_posts(x, baseline, radius)) and (
         not outside_posts(x, baseline, radius)
     )
@@ -2996,9 +3003,13 @@ def save_plane(
     left_index: int | None = None,
     right_index: int | None = None,
     flip_ud: bool = False,
+    path: Path | None = None,
+    extra: dict | None = None,
 ) -> None:
-    PLANE_PATH.parent.mkdir(parents=True, exist_ok=True)
+    """`path`: another file than the cameras' own; `extra`: more fields to store."""
+    path = path or PLANE_PATH
     payload = {
+        **(extra or {}),
         "baseline_m": baseline_m,
         "cam_behind_post_m": behind_m,
         "h_angle_deg": h_angle,
@@ -3038,18 +3049,18 @@ def save_plane(
         "clicks": clicks.to_dict(),
         "camera": "B0332 + LN013 NOIR",
     }
-    PLANE_PATH.write_text(json.dumps(payload, indent=2))
+    write_json_atomic(path, payload)
     if left_index is not None and right_index is not None:
         save_cameras(left_index, right_index)
-    print(f"Saved → {PLANE_PATH}")
-    print(json.dumps(payload, indent=2))
+    print(f"Saved → {path}")
 
 
-def load_plane() -> dict | None:
-    if not PLANE_PATH.exists():
+def load_plane(path: Path | None = None) -> dict | None:
+    path = path or PLANE_PATH
+    if not path.exists():
         return None
     try:
-        return json.loads(PLANE_PATH.read_text())
+        return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return None
 
