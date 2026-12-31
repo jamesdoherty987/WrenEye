@@ -1,6 +1,6 @@
 # Demo clips
 
-Bundled stereo pairs for offline Wreneye demos. Each folder is:
+Bundled stereo pairs for offline Wreneye demos: four on a full-size GAA pitch (computer-generated) and three filmed indoors on the small test rig. Each folder is:
 
 ```
 samples/demo_<name>/
@@ -8,10 +8,15 @@ samples/demo_<name>/
   right.mp4
   meta.json        # capture metadata
   expected.json    # prior call label (goal / no_cross / post / wide)
+  plane.json       # optional: posts already marked
 ```
 
 | Folder | Expected call | Source event |
 |--------|---------------|--------------|
+| `demo_pitch_point` | GOAL | rendered: 2.24 m inside the left post |
+| `demo_pitch_point_2` | GOAL | rendered: 19 cm inside the right post |
+| `demo_pitch_wide` | WIDE | rendered: outside the left post, above its top |
+| `demo_pitch_post` | POST | rendered: straight over the top of the right post |
 | `demo_goal` | GOAL | `event_20261206_194300_380` |
 | `demo_goal_2` | GOAL | `event_20261206_200248_656` |
 | `demo_post` | POST (off the right post) | `event_20261206_201800_612` |
@@ -20,12 +25,31 @@ samples/demo_<name>/
 
 ```bash
 python tools/run_demo.py --list
-python tools/run_demo.py              # demo_goal
+python tools/run_demo.py              # demo_pitch_point
+python tools/run_demo.py goal
 python tools/run_demo.py goal_2
 python tools/run_demo.py post
 ```
 
 Or Start → **Demo clip** (picker).
+
+## The pitch clips
+
+Made with Blender by `tools/render_pitch_demo.py`, not filmed. The cameras are where the app expects
+them on a 6.5 m goal (5 cm behind the posts, looking up and across), in black and white at 60 fps like
+the real ones. `meta.json` holds exactly where the ball crosses.
+
+`"gaa_goal": true` in `meta.json` makes the app measure that clip on a full-size goal whatever the
+settings say. In the web app the posts come ready marked; the Qt window uses the cameras' own marks, so
+mark them there first.
+
+```bash
+pip install bpy opencv-python-headless          # Blender, in its own environment
+python tools/render_pitch_demo.py --shot wide   # one clip again (needs ffmpeg)
+python tools/render_pitch_demo.py --view wide --out some/folder   # seen from the pitch, in colour
+```
+
+To make a new shot, add a line to `SHOTS` in that file.
 
 ## Add another
 

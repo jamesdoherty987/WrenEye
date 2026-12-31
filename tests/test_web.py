@@ -227,6 +227,16 @@ def test_demo_posts_never_replace_the_real_ones(session):
     assert session.plane_snap == {"mine": True}
 
 
+def test_pitch_demo_brings_its_own_posts_and_goal_size(session):
+    plane.PLANE_PATH.write_text('{"mine": true}')
+    open_demo(session, "demo_pitch_point")
+    assert session.aligned and "clicks" in session.plane_snap
+    assert (session._rig().gaa_goal, session._rig().baseline_m) == (True, 6.5)
+    open_demo(session, "demo_goal")  # the small rig goes back to the settings
+    assert session._rig() == web_session.get_settings()
+    assert not session._rig().gaa_goal
+
+
 def test_rotating_a_camera_flags_old_posts(session):
     session.mode = "local"
     session.plane_snap = {"orient": session._orient_key()}

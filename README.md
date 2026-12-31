@@ -86,8 +86,8 @@ python wreneye.py --fast
 ### 2) Offline video pair (no cameras)
 
 ```bash
-python tools/run_demo.py --list     # demo_goal, demo_goal_2, demo_post
-python tools/run_demo.py            # first sample (GOAL)
+python tools/run_demo.py --list     # four on a GAA pitch, three indoors
+python tools/run_demo.py            # first sample (POINT, on the pitch)
 python tools/run_demo.py goal_2     # second GOAL
 python tools/run_demo.py post       # OFF THE POST
 python tools/run_demo.py goal --gaa-goal   # treat the rig as a 6.5 m GAA goal

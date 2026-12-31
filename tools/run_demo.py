@@ -2,7 +2,7 @@
 """
 Run Wreneye on a bundled demo under samples/demo_*/.
 
-  python tools/run_demo.py                 # first demo (demo_goal)
+  python tools/run_demo.py                 # first demo (demo_pitch_point)
   python tools/run_demo.py goal_2          # samples/demo_goal_2
   python tools/run_demo.py demo_post       # full folder name
   python tools/run_demo.py goal --gaa-goal # draw / measure as a full GAA goal
@@ -69,7 +69,7 @@ def main() -> int:
         "--video-right",
         str(demo.right),
     ]
-    if args.gaa_goal:
+    if args.gaa_goal or demo.gaa_goal:
         sys.argv.append("--gaa-goal")
     return int(wreneye_main() or 0)
 

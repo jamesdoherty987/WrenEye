@@ -52,8 +52,11 @@ const isDone = (v: TrainVideo) => v.n_frames > 0 && v.done >= v.n_frames;
 function nameOf(v: TrainVideo) {
   if (v.source === "folder") return (v.name || v.id).replace(/\.mp4$/i, "").replace(/^football_0*/, "Video ");
   // demo/demo_goal_2/left.mp4 is "Point 2, left"
-  const demo = v.id.match(/^demo\/demo_(.+?)(?:_(\d+))?\/(\w+)\./);
-  if (demo) return `${callInfo(demo[1]).title}${demo[2] ? ` ${demo[2]}` : ""}, ${demo[3]}`;
+  const demo = v.id.match(/^demo\/demo_(pitch_)?(.+?)(?:_(\d+))?\/(\w+)\./);
+  if (demo) {
+    const [, pitch, call, n, side] = demo;
+    return `${pitch ? "Pitch: " : ""}${callInfo(call).title}${n ? ` ${n}` : ""}, ${side}`;
+  }
   const name = v.name.replace(/^Saved · /, "");
   // A clip saved without a name shows its call instead of its folder
   const unnamed = name.match(/event_(\w+?)_\d{8}_\d{6}/);

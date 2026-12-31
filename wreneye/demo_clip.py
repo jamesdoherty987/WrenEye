@@ -13,7 +13,10 @@ SAMPLES = ROOT / "samples"
 ENTRY = ROOT / "wreneye.py"
 
 # Prefer this order in pickers / default launch
-_PREFERRED = ("demo_goal", "demo_goal_2", "demo_post", "demo_wide")
+_PREFERRED = (
+    "demo_pitch_point", "demo_pitch_point_2", "demo_pitch_wide", "demo_pitch_post",
+    "demo_goal", "demo_goal_2", "demo_post", "demo_wide",
+)
 
 
 @dataclass(frozen=True)
@@ -31,6 +34,20 @@ class DemoClip:
     @property
     def right(self) -> Path:
         return self.path / "right.mp4"
+
+    @property
+    def posts(self) -> Path:
+        """Post marks that come with the clip (not every demo has them)."""
+        return self.path / "plane.json"
+
+    @property
+    def gaa_goal(self) -> bool:
+        """Filmed on a full-size goal, whatever goal the settings are for."""
+        try:
+            meta = json.loads((self.path / "meta.json").read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return False
+        return bool(meta.get("gaa_goal"))
 
     def label(self) -> str:
         """Picker label: clip folder + expected call in plain English."""
@@ -164,6 +181,8 @@ def spawn_demo_process(name: str | None = None) -> None:
         "--video-right",
         str(demo.right),
     ]
+    if demo.gaa_goal:
+        cmd.append("--gaa-goal")
     print(f"  Starting demo: {demo.label()}")
     kwargs: dict = {"cwd": str(ROOT)}
     if sys.platform == "win32":
