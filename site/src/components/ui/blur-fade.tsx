@@ -1,6 +1,7 @@
-import { motion, useInView, useReducedMotion } from "motion/react";
+import { motion, useInView } from "motion/react";
 import { useRef, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
+import { useStill } from "../Clip";
 
 /** Magic UI "Blur Fade" (21st.dev): content eases in from a soft blur as it scrolls into view. */
 export function BlurFade({
@@ -16,9 +17,10 @@ export function BlurFade({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const inView = useInView(ref, { once: true, margin: "-60px" });
-  const reduced = useReducedMotion();
+  // Decided after hydration: the pre-rendered page has these hidden, and must be replaced to show
+  const still = useStill();
 
-  if (reduced) return <div className={className}>{children}</div>;
+  if (still) return <div className={className}>{children}</div>;
 
   return (
     <motion.div
