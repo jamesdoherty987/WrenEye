@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import {
   Camera,
   Check,
@@ -21,9 +21,16 @@ import { Bug, Button, CallTag, Notice, Progress, Segmented, cx } from "../compon
 import { useKeys } from "../lib/keys";
 import { gapAtLine, lastFrame, replay, useScene } from "../lib/replay";
 import { useRun, useToasts } from "../lib/toast";
-import type { CallState, DemoItem, OrthoScene, SessionState, TabId } from "../types";
+import type { CallState, DemoItem, OrthoScene, SessionState, TabId, Vec3 } from "../types";
+
+const Scene3D = lazy(() => import("../components/Scene3D"));
 
 const HIDE_DRAWING = "wreneye_hide_drawing";
+const DRAWN = "wreneye_drawn_as";
+const DRAWN_AS = [
+  { id: "3d", title: "3D", hint: "Turn it around with the mouse" },
+  { id: "flat", title: "Measured", hint: "Front, side and from above, to scale" },
+] as const;
 
 type Props = { state: SessionState | null; go: (tab: TabId) => void };
 
@@ -331,6 +338,11 @@ function Replay({ state, go }: { state: SessionState; go: (tab: TabId) => void }
     localStorage.setItem(HIDE_DRAWING, drawing ? "1" : "0");
     setDrawing(!drawing);
   };
+  const [drawnAs, pickDrawnAs] = useState(() => (localStorage.getItem(DRAWN) === "flat" ? "flat" : "3d"));
+  const setDrawnAs = (as: string) => {
+    localStorage.setItem(DRAWN, as);
+    pickDrawnAs(as);
+  };
 
   const close = () => void run(() => postAction("close_call"));
   const canSave = call.can_keep && !call.kept_path;
@@ -363,22 +375,35 @@ function Replay({ state, go }: { state: SessionState; go: (tab: TabId) => void }
         />
         <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-ink-900 max-lg:overflow-y-auto">
           <Verdict call={call} scene={scene} />
-          <div className={cx("relative min-h-0 flex-1 overflow-y-auto p-5 pt-4", measured && drawing && "max-lg:min-h-[440px]")}>
+          <div className={cx("flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-5 pt-3", measured && drawing && "max-lg:min-h-[440px]")}>
             {measured ? (
-              <Button
-                size="sm"
-                look="ghost"
-                className={drawing ? "absolute right-2 top-2" : "-ml-3"}
-                onClick={toggleDrawing}
-                title={drawing ? "More room for the pictures (V)" : "Show the drawing (V)"}
-              >
-                {drawing ? "Hide" : "Show the drawing"}
-              </Button>
+              <div className="flex shrink-0 items-center justify-between">
+                {drawing ? (
+                  <Segmented size="sm" label="Show the shot as" options={DRAWN_AS} value={drawnAs} onChange={setDrawnAs} />
+                ) : null}
+                <Button
+                  size="sm"
+                  look="ghost"
+                  className={drawing ? "-mr-3" : "-ml-3"}
+                  onClick={toggleDrawing}
+                  title={drawing ? "More room for the pictures (V)" : "Show the drawing (V)"}
+                >
+                  {drawing ? "Hide" : "Show the drawing"}
+                </Button>
+              </div>
             ) : null}
             {!measured ? (
               <Readiness state={state} go={go} title="To measure shots, WrenEye needs" />
             ) : scene && drawing ? (
-              <OrthoPanel scene={scene} frame={call.frame_i} color={info.hex} />
+              <div className="min-h-0 flex-1">
+                {drawnAs === "flat" ? (
+                  <OrthoPanel scene={scene} frame={call.frame_i} color={info.hex} />
+                ) : (
+                  <Suspense fallback={null}>
+                    <ReplayIn3D scene={scene} call={call.call} frame={call.frame_i} />
+                  </Suspense>
+                )}
+              </div>
             ) : null}
           </div>
         </div>
@@ -475,4 +500,24 @@ function Verdict({ call, scene }: { call: CallState; scene: OrthoScene | null })
       ) : null}
     </section>
   );
+}
+
+const NO_TRUTH: Vec3[] = [];
+const SHOW = { plane: true, tracked: true, truth: false };
+
+function ReplayIn3D({ scene, call, frame }: { scene: OrthoScene; call: string; frame: number }) {
+  const goal = useMemo(
+    () => ({ half: scene.half, postW: 2 * scene.post_r, top: scene.post_top, ground: scene.ground_y }),
+    [scene],
+  );
+  const track = useMemo(() => {
+    const { cross } = scene;
+    return {
+      call,
+      path: scene.ball.map((p) => p && (p.slice(0, 3) as Vec3)),
+      cross: cross && cross.y != null ? ([cross.x, cross.y, 0] as Vec3) : null,
+      crossFrame: cross?.frame ?? null,
+    };
+  }, [scene, call]);
+  return <Scene3D goal={goal} truth={NO_TRUTH} track={track} frame={frame} show={SHOW} className="size-full min-h-[320px]" />;
 }

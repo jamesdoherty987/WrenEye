@@ -36,6 +36,15 @@ const GROUPS: { title: string; keys: [string[], string][] }[] = [
     ],
   },
   {
+    title: "Tests",
+    keys: [
+      [["Space"], "Play or pause"],
+      [["C"], "Go to the crossing"],
+      [["[", "]"], "Previous or next shot"],
+      [["Esc"], "Back to all shots"],
+    ],
+  },
+  {
     title: "Train",
     keys: [
       [["Drag"], "Draw a box around the ball"],

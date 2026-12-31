@@ -1,4 +1,4 @@
-export type TabId = "watch" | "setup" | "clips" | "train" | "settings";
+export type TabId = "watch" | "setup" | "clips" | "tests" | "train" | "settings";
 
 export type AppErrorBody = {
   code: string;
@@ -161,3 +161,98 @@ export type Toast = {
   actionLabel?: string;
   onAction?: () => void;
 };
+
+export type Vec3 = [number, number, number];
+/** Three rows of four: world metres to picture. */
+export type Matrix34 = number[][];
+
+/** One made shot, in the same metres as OrthoScene. */
+export type TestShot = {
+  id: string;
+  title: string;
+  about: string;
+  group: string;
+  look: string;
+  look_title: string;
+  place: string;
+  speed_kmh: number | null;
+  /** The true call. */
+  call: string;
+  /** Why the cameras can't be expected to call it, or "". */
+  limit: string;
+  no_ball: boolean;
+  fps: number;
+  frames: number;
+  cross: Vec3 | null;
+  cross_frame: number | null;
+  post_top: number;
+  ground: number;
+  /** On the small picture, 0..1 across and down. */
+  sketch: {
+    trail: [number, number][];
+    plane: ([number, number] | null)[];
+    cross: [number, number] | null;
+  };
+};
+
+export type TestFlight = {
+  id: string;
+  /** The true position in every picture. */
+  path: Vec3[];
+  view: {
+    size: [number, number];
+    /** [x, y, width, height] of each camera in the video. */
+    pitch: [number, number, number, number];
+    left: [number, number, number, number];
+    right: [number, number, number, number];
+    P: Matrix34;
+  };
+};
+
+export type TestResult = {
+  id: string;
+  call: string;
+  want: string;
+  right: boolean;
+  limit: boolean;
+  confidence?: number;
+  cross?: Vec3 | null;
+  cross_frame?: number | null;
+  cross_error_cm?: number | null;
+  track_error_cm?: number | null;
+  /** Pictures where both cameras followed the ball, of those where they could. */
+  seen?: number;
+  could_see?: number;
+  seconds?: number;
+};
+
+type Box = [number, number, number, number];
+export type TestTrack = TestResult & {
+  path: (Vec3 | null)[];
+  boxes: [Box | null, Box | null][];
+  /** Goal camera picture size, upright. */
+  size: [number, number];
+  P: [Matrix34, Matrix34];
+};
+
+export type TestRun = {
+  id: string;
+  name: string;
+  started: string;
+  finished: boolean;
+  finder: "model" | "movement";
+  all_shots: boolean;
+  planned: number;
+  bundled: boolean;
+  score: {
+    right: number;
+    shots: number;
+    blind_spots: number;
+    cross_error_cm: number | null;
+    worst_cross_error_cm: number | null;
+    track_error_cm: number | null;
+  };
+  results: TestResult[];
+};
+
+export type TestRunner = { running: boolean; run?: string; done?: number; total?: number; error?: string };

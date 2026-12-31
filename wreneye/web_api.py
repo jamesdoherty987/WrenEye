@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from wreneye import clip_catalog, labels_store, train_annot
+from wreneye import clip_catalog, labels_store, pitch_tests, train_annot
 from wreneye.charuco_board import (
     BoardConfig,
     detect_board,
@@ -169,6 +169,60 @@ def demos():
             "path": str(d.path),
         })
     return {"demos": items}
+
+
+# —— test shots ——
+def _found(data):
+    if data is None:
+        raise HTTPException(404, "Not found")
+    return data
+
+
+@app.get("/api/tests")
+def tests():
+    return {"shots": pitch_tests.list_shots(), "runs": pitch_tests.list_runs(), "runner": pitch_tests.RUNNER.state()}
+
+
+@app.get("/api/tests/shots/{shot_id}")
+def test_shot(shot_id: str):
+    return _found(pitch_tests.load_shot(shot_id))
+
+
+@app.get("/api/tests/shots/{shot_id}/video")
+def test_video(shot_id: str):
+    folder = _found(pitch_tests.shot_folder(shot_id))
+    return FileResponse(folder / "view.mp4", media_type="video/mp4")
+
+
+@app.get("/api/tests/shots/{shot_id}/thumb")
+def test_thumb(shot_id: str):
+    return Response(_found(pitch_tests.thumbnail(shot_id)), media_type="image/jpeg", headers={"Cache-Control": "max-age=3600"})
+
+
+@app.get("/api/tests/runs/{run_id}/{shot_id}")
+def test_result(run_id: str, shot_id: str):
+    return _found(pitch_tests.load_result(run_id, shot_id))
+
+
+class TestRunBody(BaseModel):
+    shots: list[str] | None = None
+    name: str = ""
+
+
+@app.post("/api/tests/run")
+def start_tests(body: TestRunBody):
+    try:
+        state = pitch_tests.RUNNER.start(body.shots, name=body.name)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    LOG.action(f"Running {state['total']} test shots")
+    return _ok(state)
+
+
+@app.post("/api/tests/stop")
+def stop_tests():
+    pitch_tests.RUNNER.stop()
+    return _ok()
 
 
 class SourceBody(BaseModel):

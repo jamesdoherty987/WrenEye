@@ -1,0 +1,1101 @@
+{
+  "id": "20261231-221426",
+  "name": "All 58 shots",
+  "started": "2026-12-31T22:14:26",
+  "finder": "movement",
+  "all_shots": true,
+  "planned": 58,
+  "finished": true,
+  "score": {
+    "right": 55,
+    "shots": 55,
+    "blind_spots": 3,
+    "cross_error_cm": 1.8,
+    "worst_cross_error_cm": 86.1,
+    "track_error_cm": 1.6
+  },
+  "results": [
+    {
+      "id": "fast_close_right",
+      "call": "goal",
+      "want": "goal",
+      "right": true,
+      "limit": false,
+      "confidence": 53,
+      "cross": [
+        2.698,
+        3.292,
+        0.0
+      ],
+      "cross_frame": 76,
+      "cross_error_cm": 0.3,
+      "track_error_cm": 0.5,
+      "seen": 5,
+      "could_see": 5,
+      "seconds": 6.5
+    },
+    {
+      "id": "fast_close_left",
+      "call": "goal",
+      "want": "goal",
+      "right": true,
+      "limit": false,
+      "confidence": 51,
+      "cross": [
+        -2.756,
+        3.398,
+        0.0
+      ],
+      "cross_frame": 75,
+      "cross_error_cm": 0.6,
+      "track_error_cm": 0.5,
+      "seen": 5,
+      "could_see": 5,
+      "seconds": 6.0
+    },
+    {
+      "id": "fast_middle",
+      "call": "goal",
+      "want": "goal",
+      "right": true,
+      "limit": false,
+      "confidence": 68,
+      "cross": [
+        0.293,
+        3.892,
+        0.0
+      ],
+      "cross_frame": 76,
+      "cross_error_cm": 0.7,
+      "track_error_cm": 1.4,
+      "seen": 7,
+      "could_see": 7,
+      "seconds": 5.8
+    },
+    {
+      "id": "fast_wide",
+      "call": "wide",
+      "want": "wide",
+      "right": true,
+      "limit": false,
+      "confidence": 45,
+      "cross": [
+        4.059,
+        9.124,
+        0.0
+      ],
+      "cross_frame": 75,
+      "cross_error_cm": 86.1,
+      "track_error_cm": 89.7,
+      "seen": 0,
+      "could_see": 0,
+      "seconds": 6.6
+    },
+    {
+      "id": "fast_night",
+      "call": "goal",
+      "want": "goal",
+      "right": true,
+      "limit": false,
+      "confidence": 68,
+      "cross": [
+        -1.599,
+        4.404,
+        0.0
+      ],
+      "cross_frame": 76,
+      "cross_error_cm": 1.0,
+      "track_error_cm": 1.5,
+      "seen": 7,
+      "could_see": 7,
+      "seconds": 6.6
+    },
+    {
+      "id": "fast_close_rain",
+      "call": "goal",
+      "want": "goal",
+      "right": true,
+      "limit": false,
+      "confidence": 50,
+      "cross": [
+        2.821,
+        3.459,
+        0.0
+      ],
+      "cross_frame": 75,
+      "cross_error_cm": 4.6,
+      "track_error_cm": 2.7,
+      "seen": 2,
+      "could_see": 5,
+      "seconds": 9.2
+    },
+    {
+      "id": "fast_close_sunset",
+      "call": "post",
+      "want": "post",
+      "right": true,
+      "limit": false,
+      "confidence": 48,
+      "cross": [
+        -3.259,
+        3.945,
+        0.0
+      ],
+      "cross_frame": 75,
+      "cross_error_cm": null,
+      "track_error_cm": 5.8,
+      "seen": 4,
+      "could_see": 4,
+      "seconds": 6.0
+    },
+    {
+      "id": "fast_high",
+      "call": "goal",
+      "want": "goal",
+      "right": true,
+      "limit": false,
+      "confidence": 70,
+      "cross": [
+        1.807,
+        12.012,
+        0.0
+      ],
+      "cross_frame": 76,
+      "cross_error_cm": 2.0,
+      "track_error_cm": 3.2,
+      "seen": 20,
+      "could_see": 20,
+      "seconds": 6.0
+    },
+    {
+      "id": "slow_drop",
+      "call": "goal",
+      "want": "goal",
+      "right": true,
+      "limit": false,
+      "confidence": 70,
+      "cross": [
+        0.796,
+        3.385,
+        0.0
+      ],
+      "cross_frame": 102,
+      "cross_error_cm": 0.6,
+      "track_error_cm": 0.6,
+      "seen": 27,
+      "could_see": 25,
+      "seconds": 8.1
+    },
+    {
+      "id": "steep_drop",
+      "call": "goal",
+      "want": "goal",
+      "right": true,
+      "limit": false,
+      "confidence": 72,
+      "cross": [
+        -0.597,
+        4.18,
+        0.0
+      ],
+      "cross_frame": 102,
+      "cross_error_cm": 0.4,
+      "track_error_cm": 1.6,
+      "seen": 30,
+      "could_see": 27,
+      "seconds": 9.1
+    },
+    {
+      "id": "slow_mist",
+      "call": "goal",
+      "want": "goal",
+      "right": true,
+      "limit": false,
+      "confidence": 70,
+      "cross": [
+        1.5,
+        3.99,
+        0.0
+      ],
+      "cross_frame": 102,
+      "cross_error_cm": 0.0,
+      "track_error_cm": 0.5,
+      "seen": 26,
+      "could_see": 23,
+      "seconds": 8.9
+    },
+    {
+      "id": "high_10",
+      "call": "goal",
+      "want": "goal",
+      "right": true,
+      "limit": false,
+      "confidence": 81,
+      "cross": [
+        0.505,
+        9.967,
+        0.0
+      ],
+      "cross_frame": 75,
+      "cross_error_cm": 2.3,
+      "track_error_cm": 2.3,
+      "seen": 33,
+      "could_see": 32,
+      "seconds": 8.1
+    },
+    {
+      "id": "high_14",
+      "call": "goal",
+      "want": "goal",
+      "right": true,
+      "limit": false,
+      "confidence": 80,
+      "cross": [
+        -1.498,
+        14.004,
+        0.0
+      ],
+      "cross_frame": 102,
+      "cross_error_cm": 1.5,
+      "track_error_cm": 3.1,
+      "seen": 42,
+      "could_see": 41,
+      "seconds": 10.9
+    },
+    {
+      "id": "high_18",
+      "call": "goal",
+      "want": "goal",
+      "right": true,
+      "limit": false,
+      "confidence": 86,
+      "cross": [
+        1.2,
+        18.022,
+        0.0
+      ],
+      "cross_frame": 102,
+      "cross_error_cm": 3.4,
+      "track_error_cm": 3.5,
+      "seen": 52,
+      "could_see": 52,
+      "seconds": 10.3
+    },
+    {
+      "id": "high_23",
+      "call": "goal",
+      "want": "goal",
+      "right": true,
+      "limit": false,
+      "confidence": 94,
+      "cross": [
+        -0.402,
+        22.982,
+        0.0
+      ],
+      "cross_frame": 102,
+      "cross_error_cm": 0.6,
+      "track_error_cm": 2.2,
+      "seen": 66,
+      "could_see": 66,
+      "seconds": 10.4
+    },
+    {
+      "id": "high_wide",
+      "call": "wide",
+      "want": "wide",
+      "right": true,
+      "limit": false,
+      "confidence": 65,
+      "cross": [
+        5.295,
+        15.179,
+        0.0
+      ],
+      "cross_frame": 102,
+      "cross_error_cm": 21.2,
+      "track_error_cm": 23.6,
+      "seen": 0,
+      "could_see": 0,
+      "seconds": 8.1
+    },
+    {
+      "id": "high_over_post",
+      "call": "post",
+      "want": "post",
+      "right": true,
+      "limit": false,
+      "confidence": 49,
+      "cross": [
+        -3.288,
+        12.913,
+        0.0
+      ],
+      "cross_frame": 102,
+      "cross_error_cm": 8.7,
+      "track_error_cm": 1.7,
+      "seen": 37,
+      "could_see": 35,
+      "seconds": 9.0
+    },
+    {
+      "id": "high_night",
+      "call": "goal",
+      "want": "goal",
+      "right": true,
+      "limit": false,
+      "confidence": 78,
+      "cross": [
+        0.9,
+        12.507,
+        0.0
+      ],
+      "cross_frame": 102,
+      "cross_error_cm": 1.8,
+      "track_error_cm": 2.4,
+      "seen": 40,
+      "could_see": 38,
+      "seconds": 7.9
+    },
+    {
+      "id": "in_by_10",
+      "call": "goal",
+      "want": "goal",
+      "right": true,
+      "limit": false,
+      "confidence": 45,
+      "cross": [
+        3.044,
+        4.594,
+        0.0
+      ],
+      "cross_frame": 76,
+      "cross_error_cm": 0.5,
+      "track_error_cm": 1.2,
+      "seen": 13,
+      "could_see": 13,
+      "seconds": 5.8
+    },
+    {
+      "id": "in_by_4",
+      "call": "goal",
+      "want": "goal",
+      "right": true,
+      "limit": false,
+      "confidence": 44,
+      "cross": [
+        -3.106,
+        5.193,
+        0.0
+      ],
+      "cross_frame": 76,
+      "cross_error_cm": 0.7,
+      "track_error_cm": 1.3,
+      "seen": 15,
+      "could_see": 13,
+      "seconds": 5.5
+    },
+    {
+      "id": "clips_top_in",
+      "call": "post",
+      "want": "post",
+      "right": true,
+      "limit": false,
+      "confidence": 45,
+      "cross": [
+        3.198,
+        8.872,
+        0.0
+      ],
+      "cross_frame": 75,
+      "cross_error_cm": 0.3,
+      "track_error_cm": 1.5,
+      "seen": 26,
+      "could_see": 25,
+      "seconds": 5.9
+    },
+    {
+      "id": "dead_over_left",
+      "call": "post",
+      "want": "post",
+      "right": true,
+      "limit": false,
+      "confidence": 46,
+      "cross": [
+        -3.299,
+        9.044,
+        0.0
+      ],
+      "cross_frame": 75,
+      "cross_error_cm": 3.7,
+      "track_error_cm": 1.8,
+      "seen": 27,
+      "could_see": 25,
+      "seconds": 6.4
+    },
+    {
+      "id": "outer_edge",
+      "call": "post",
+      "want": "post",
+      "right": true,
+      "limit": false,
+      "confidence": 43,
+      "cross": [
+        3.435,
+        8.947,
+        0.0
+      ],
+      "cross_frame": 76,
+      "cross_error_cm": 2.7,
+      "track_error_cm": 1.7,
+      "seen": 24,
+      "could_see": 22,
+      "seconds": 5.8
+    },
+    {
+      "id": "out_by_8",
+      "call": "wide",
+      "want": "wide",
+      "right": true,
+      "limit": false,
+      "confidence": 47,
+      "cross": [
+        3.579,
+        9.043,
+        0.0
+      ],
+      "cross_frame": 76,
+      "cross_error_cm": 2.9,
+      "track_error_cm": 2.5,
+      "seen": 21,
+      "could_see": 18,
+      "seconds": 5.7
+    },
+    {
+      "id": "out_by_25",
+      "call": "wide",
+      "want": "wide",
+      "right": true,
+      "limit": false,
+      "confidence": 49,
+      "cross": [
+        -3.73,
+        7.145,
+        0.0
+      ],
+      "cross_frame": 77,
+      "cross_error_cm": 5.4,
+      "track_error_cm": 2.1,
+      "seen": 10,
+      "could_see": 6,
+      "seconds": 6.0
+    },
+    {
+      "id": "wide_metre",
+      "call": "wide",
+      "want": "wide",
+      "right": true,
+      "limit": false,
+      "confidence": 55,
+      "cross": [
+        -4.464,
+        10.443,
+        0.0
+      ],
+      "cross_frame": 75,
+      "cross_error_cm": 5.9,
+      "track_error_cm": 18.4,
+      "seen": 0,
+      "could_see": 0,
+      "seconds": 6.1
+    },
+    {
+      "id": "wide_drift",
+      "call": "wide",
+      "want": "wide",
+      "right": true,
+      "limit": false,
+      "confidence": 65,
+      "cross": [
+        4.168,
+        9.561,
+        0.0
+      ],
+      "cross_frame": 75,
+      "cross_error_cm": 4.4,
+      "track_error_cm": 4.8,
+      "seen": 9,
+      "could_see": 7,
+      "seconds": 5.9
+    },
+    {
+      "id": "hits_post_back",
+      "call": "post",
+      "want": "post",
+      "right": true,
+      "limit": false,
+      "confidence": 39,
+      "cross": [
+        3.178,
+        4.095,
+        0.0
+      ],
+      "cross_frame": 75,
+      "cross_error_cm": null,
+      "track_error_cm": 0.8,
+      "seen": 14,
+      "could_see": 11,
+      "seconds": 5.9
+    },
+    {
+      "id": "hits_post_in",
+      "call": "goal",
+      "want": "goal",
+      "right": true,
+      "limit": false,
+      "confidence": 58,
+      "cross": [
+        2.774,
+        4.693,
+        0.0
+      ],
+      "cross_frame": 77,
+      "cross_error_cm": 7.1,
+      "track_error_cm": 1.0,
+      "seen": 29,
+      "could_see": 27,
+      "seconds": 5.6
+    },
+    {
+      "id": "falls_short",
+      "call": "no_cross",
+      "want": "no_cross",
+      "right": true,
+      "limit": false,
+      "confidence": 80,
+      "cross": null,
+      "cross_frame": null,
+      "cross_error_cm": null,
+      "track_error_cm": 5.1,
+      "seen": 72,
+      "could_see": 73,
+      "seconds": 8.2
+    },
+    {
+      "id": "birds",
+      "call": "goal",
+      "want": "goal",
+      "right": true,
+      "limit": false,
+      "confidence": 68,
+      "cross": [
+        0.902,
+        4.783,
+        0.0
+      ],
+      "cross_frame": 76,
+      "cross_error_cm": 0.7,
+      "track_error_cm": 1.1,
+      "seen": 17,
+      "could_see": 16,
+      "seconds": 6.6
+    },
+    {
+      "id": "only_birds",
+      "call": "no_cross",
+      "want": "no_cross",
+      "right": true,
+      "limit": false,
+      "confidence": 20,
+      "cross": null,
+      "cross_frame": null,
+      "cross_error_cm": null,
+      "track_error_cm": null,
+      "seen": 0,
+      "could_see": 0,
+      "seconds": 7.0
+    },
+    {
+      "id": "windy",
+      "call": "goal",
+      "want": "goal",
+      "right": true,
+      "limit": false,
+      "confidence": 68,
+      "cross": [
+        -1.806,
+        4.697,
+        0.0
+      ],
+      "cross_frame": 76,
+      "cross_error_cm": 0.9,
+      "track_error_cm": 1.1,
+      "seen": 12,
+      "could_see": 15,
+      "seconds": 7.9
+    },
+    {
+      "id": "flicker",
+      "call": "goal",
+      "want": "goal",
+      "right": true,
+      "limit": false,
+      "confidence": 68,
+      "cross": [
+        1.903,
+        4.987,
+        0.0
+      ],
+      "cross_frame": 77,
+      "cross_error_cm": 0.4,
+      "track_error_cm": 1.1,
+      "seen": 14,
+      "could_see": 15,
+      "seconds": 7.8
+    },
+    {
+      "id": "low_over_bar",
+      "call": "no_cross",
+      "want": "goal",
+      "right": false,
+      "limit": true,
+      "confidence": 20,
+      "cross": null,
+      "cross_frame": null,
+      "cross_error_cm": null,
+      "track_error_cm": null,
+      "seen": 0,
+      "could_see": 0,
+      "seconds": 6.1
+    },
+    {
+      "id": "past_the_lens",
+      "call": "no_cross",
+      "want": "goal",
+      "right": false,
+      "limit": true,
+      "confidence": 20,
+      "cross": null,
+      "cross_frame": null,
+      "cross_error_cm": null,
+      "track_error_cm": null,
+      "seen": 0,
+      "could_see": 0,
+      "seconds": 6.3
+    },
+    {
+      "id": "one_camera",
+      "call": "no_cross",
+      "want": "goal",
+      "right": false,
+      "limit": true,
+      "confidence": 20,
+      "cross": null,
+      "cross_frame": null,
+      "cross_error_cm": null,
+      "track_error_cm": null,
+      "seen": 0,
+      "could_see": 0,
+      "seconds": 6.1
+    },
+    {
+      "id": "bar_height_edge",
+      "call": "goal",
+      "want": "goal",
+      "right": true,
+      "limit": false,
+      "confidence": 68,
+      "cross": [
+        0.003,
+        2.082,
+        0.0
+      ],
+      "cross_frame": 75,
+      "cross_error_cm": 0.9,
+      "track_error_cm": 0.9,
+      "seen": 10,
+      "could_see": 9,
+      "seconds": 5.9
+    },
+    {
+      "id": "light_day_point",
+      "call": "goal",
+      "want": "goal",
+      "right": true,
+      "limit": false,
+      "confidence": 68,
+      "cross": [
+        -1.216,
+        4.661,
+        0.0
+      ],
+      "cross_frame": 75,
+      "cross_error_cm": 3.3,
+      "track_error_cm": 0.9,
+      "seen": 16,
+      "could_see": 15,
+      "seconds": 6.4
+    },
+    {
+      "id": "light_day_post",
+      "call": "post",
+      "want": "post",
+      "right": true,
+      "limit": false,
+      "confidence": 43,
+      "cross": [
+        3.322,
+        8.957,
+        0.0
+      ],
+      "cross_frame": 76,
+      "cross_error_cm": 2.2,
+      "track_error_cm": 2.0,
+      "seen": 25,
+      "could_see": 23,
+      "seconds": 6.0
+    },
+    {
+      "id": "light_clear_point",
+      "call": "goal",
+      "want": "goal",
+      "right": true,
+      "limit": false,
+      "confidence": 68,
+      "cross": [
+        -1.203,
+        4.69,
+        0.0
+      ],
+      "cross_frame": 76,
+      "cross_error_cm": 0.3,
+      "track_error_cm": 1.0,
+      "seen": 17,
+      "could_see": 15,
+      "seconds": 6.0
+    },
+    {
+      "id": "light_clear_post",
+      "call": "post",
+      "want": "post",
+      "right": true,
+      "limit": false,
+      "confidence": 43,
+      "cross": [
+        3.327,
+        8.954,
+        0.0
+      ],
+      "cross_frame": 76,
+      "cross_error_cm": 2.0,
+      "track_error_cm": 2.1,
+      "seen": 25,
+      "could_see": 23,
+      "seconds": 5.9
+    },
+    {
+      "id": "light_overcast_point",
+      "call": "goal",
+      "want": "goal",
+      "right": true,
+      "limit": false,
+      "confidence": 68,
+      "cross": [
+        -1.208,
+        4.69,
+        0.0
+      ],
+      "cross_frame": 75,
+      "cross_error_cm": 0.8,
+      "track_error_cm": 1.0,
+      "seen": 16,
+      "could_see": 15,
+      "seconds": 5.9
+    },
+    {
+      "id": "light_overcast_post",
+      "call": "post",
+      "want": "post",
+      "right": true,
+      "limit": false,
+      "confidence": 44,
+      "cross": [
+        3.311,
+        8.983,
+        0.0
+      ],
+      "cross_frame": 75,
+      "cross_error_cm": 3.2,
+      "track_error_cm": 2.3,
+      "seen": 26,
+      "could_see": 23,
+      "seconds": 6.1
+    },
+    {
+      "id": "light_sunset_point",
+      "call": "goal",
+      "want": "goal",
+      "right": true,
+      "limit": false,
+      "confidence": 68,
+      "cross": [
+        -1.207,
+        4.687,
+        0.0
+      ],
+      "cross_frame": 75,
+      "cross_error_cm": 0.8,
+      "track_error_cm": 1.0,
+      "seen": 16,
+      "could_see": 15,
+      "seconds": 6.1
+    },
+    {
+      "id": "light_sunset_post",
+      "call": "post",
+      "want": "post",
+      "right": true,
+      "limit": false,
+      "confidence": 44,
+      "cross": [
+        3.305,
+        8.92,
+        0.0
+      ],
+      "cross_frame": 76,
+      "cross_error_cm": 6.1,
+      "track_error_cm": 1.6,
+      "seen": 25,
+      "could_see": 23,
+      "seconds": 6.5
+    },
+    {
+      "id": "light_dusk_point",
+      "call": "goal",
+      "want": "goal",
+      "right": true,
+      "limit": false,
+      "confidence": 68,
+      "cross": [
+        -1.177,
+        4.75,
+        0.0
+      ],
+      "cross_frame": 76,
+      "cross_error_cm": 6.4,
+      "track_error_cm": 2.4,
+      "seen": 17,
+      "could_see": 15,
+      "seconds": 5.7
+    },
+    {
+      "id": "light_dusk_post",
+      "call": "post",
+      "want": "post",
+      "right": true,
+      "limit": false,
+      "confidence": 43,
+      "cross": [
+        3.324,
+        8.938,
+        0.0
+      ],
+      "cross_frame": 76,
+      "cross_error_cm": 3.6,
+      "track_error_cm": 3.1,
+      "seen": 24,
+      "could_see": 23,
+      "seconds": 6.3
+    },
+    {
+      "id": "light_night_point",
+      "call": "goal",
+      "want": "goal",
+      "right": true,
+      "limit": false,
+      "confidence": 68,
+      "cross": [
+        -1.201,
+        4.695,
+        0.0
+      ],
+      "cross_frame": 76,
+      "cross_error_cm": 0.5,
+      "track_error_cm": 1.2,
+      "seen": 17,
+      "could_see": 15,
+      "seconds": 6.4
+    },
+    {
+      "id": "light_night_post",
+      "call": "post",
+      "want": "post",
+      "right": true,
+      "limit": false,
+      "confidence": 44,
+      "cross": [
+        3.334,
+        8.974,
+        0.0
+      ],
+      "cross_frame": 76,
+      "cross_error_cm": 0.7,
+      "track_error_cm": 2.9,
+      "seen": 27,
+      "could_see": 23,
+      "seconds": 6.0
+    },
+    {
+      "id": "light_mist_point",
+      "call": "goal",
+      "want": "goal",
+      "right": true,
+      "limit": false,
+      "confidence": 68,
+      "cross": [
+        -1.204,
+        4.68,
+        0.0
+      ],
+      "cross_frame": 75,
+      "cross_error_cm": 1.1,
+      "track_error_cm": 0.4,
+      "seen": 16,
+      "could_see": 15,
+      "seconds": 5.9
+    },
+    {
+      "id": "light_mist_post",
+      "call": "post",
+      "want": "post",
+      "right": true,
+      "limit": false,
+      "confidence": 45,
+      "cross": [
+        3.302,
+        8.929,
+        0.0
+      ],
+      "cross_frame": 75,
+      "cross_error_cm": 5.6,
+      "track_error_cm": 1.8,
+      "seen": 26,
+      "could_see": 23,
+      "seconds": 5.9
+    },
+    {
+      "id": "light_rain_point",
+      "call": "goal",
+      "want": "goal",
+      "right": true,
+      "limit": false,
+      "confidence": 68,
+      "cross": [
+        -1.204,
+        4.678,
+        0.0
+      ],
+      "cross_frame": 76,
+      "cross_error_cm": 1.3,
+      "track_error_cm": 1.6,
+      "seen": 7,
+      "could_see": 15,
+      "seconds": 10.8
+    },
+    {
+      "id": "light_rain_post",
+      "call": "post",
+      "want": "post",
+      "right": true,
+      "limit": false,
+      "confidence": 39,
+      "cross": [
+        3.326,
+        8.941,
+        0.0
+      ],
+      "cross_frame": 79,
+      "cross_error_cm": 3.2,
+      "track_error_cm": 1.5,
+      "seen": 9,
+      "could_see": 23,
+      "seconds": 10.0
+    },
+    {
+      "id": "light_glare_point",
+      "call": "goal",
+      "want": "goal",
+      "right": true,
+      "limit": false,
+      "confidence": 68,
+      "cross": [
+        -1.205,
+        4.702,
+        0.0
+      ],
+      "cross_frame": 76,
+      "cross_error_cm": 1.3,
+      "track_error_cm": 1.3,
+      "seen": 17,
+      "could_see": 15,
+      "seconds": 6.1
+    },
+    {
+      "id": "light_glare_post",
+      "call": "post",
+      "want": "post",
+      "right": true,
+      "limit": false,
+      "confidence": 43,
+      "cross": [
+        3.322,
+        8.965,
+        0.0
+      ],
+      "cross_frame": 76,
+      "cross_error_cm": 1.9,
+      "track_error_cm": 4.0,
+      "seen": 25,
+      "could_see": 23,
+      "seconds": 6.0
+    },
+    {
+      "id": "light_stadium_point",
+      "call": "goal",
+      "want": "goal",
+      "right": true,
+      "limit": false,
+      "confidence": 68,
+      "cross": [
+        -1.204,
+        4.706,
+        0.0
+      ],
+      "cross_frame": 76,
+      "cross_error_cm": 1.6,
+      "track_error_cm": 0.9,
+      "seen": 17,
+      "could_see": 15,
+      "seconds": 5.5
+    },
+    {
+      "id": "light_stadium_post",
+      "call": "post",
+      "want": "post",
+      "right": true,
+      "limit": false,
+      "confidence": 44,
+      "cross": [
+        3.31,
+        8.952,
+        0.0
+      ],
+      "cross_frame": 75,
+      "cross_error_cm": 3.5,
+      "track_error_cm": 2.7,
+      "seen": 26,
+      "could_see": 23,
+      "seconds": 5.9
+    }
+  ]
+}

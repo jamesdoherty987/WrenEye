@@ -28,7 +28,7 @@ Copy `models/football_yolov8n.pt` onto the machine if you already trained.
 
 ## Web UI (primary)
 
-React operator console: **Watch** (cameras, demos, calls and replays), **Setup** (a four-step guide), **Clips** (review and label), **Train** (teach it the ball) and **Settings** (including lens calibration). Press **?** in the app for the keyboard shortcuts.
+React operator console: **Watch** (cameras, demos, calls and replays), **Setup** (a four-step guide), **Clips** (review and label), **Tests** (made shots on a full-size goal, see below), **Train** (teach it the ball) and **Settings** (including lens calibration). Press **?** in the app for the keyboard shortcuts.
 
 ```bash
 # backend (API + WebSocket on :8787)
@@ -45,7 +45,20 @@ npm run dev
 Production: `python -m wreneye.web` also serves the built page, and rebuilds it first when the code in `web/` is newer (needs npm).
 
 **Day-to-day testing:** Watch → **Demo clips** → pick a shot → **Make the call** → **Save clip** or **Close**.
-Without a ball model in `models/`, a demo shows its known answer and says so.
+Without a ball model in `models/`, the four pitch demos find the ball by its movement and make a real call. The indoor demos show their known answer and say so.
+
+### Pitch tests
+
+The **Tests** page holds 58 computer-made shots on a full-size goal: flat out past a camera, high over the posts, within centimetres of an upright, off the woodwork, birds, wind, flickering lights, and the same two shots in ten kinds of light. The true flight of each is known, so every run is scored: right calls, how far off the ball was at the line, and how far off in flight.
+
+Press **Run all** to track and call them again, for instance after changing a setting or training a new model. Earlier runs stay in the list (`exports/stereo/pitch_runs/`), and a shot that a newer run fixed or broke is marked. Open a shot to see the tracking, the goal line and the crossing over the video, in 3D, and close up at the post. The same from a terminal:
+
+```bash
+python -m wreneye.pitch_tests                # every shot
+python -m wreneye.pitch_tests fast birds     # shots with these words in their id
+```
+
+With a trained model installed the runs use it. Without one they find the ball by its movement, which only suits clips like these.
 
 Only the app's own page can use the API: requests from other websites are refused. On the default address it also refuses any host name but this computer's.
 
