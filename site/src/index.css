@@ -40,11 +40,9 @@
     outline-offset: 3px;
   }
   section[id] {
-    scroll-margin-top: 5rem;
+    scroll-margin-top: 0;
   }
 }
-
-
 
 @media (prefers-reduced-motion: reduce) {
   *,
@@ -85,21 +83,4 @@ details > summary::-webkit-details-marker {
   text-transform: uppercase;
   letter-spacing: -0.025em;
   line-height: 0.92;
-}
-
-/* Scoreboard ticker */
-.ticker {
-  display: flex;
-  width: max-content;
-  animation: ticker 40s linear infinite;
-}
-@keyframes ticker {
-  to {
-    transform: translateX(-50%);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .ticker {
-    animation: none;
-  }
 }
