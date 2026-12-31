@@ -32,7 +32,7 @@ from wreneye.fsio import write_json_atomic
 from wreneye.lens_calib import load_lens_calib, undistort_pair
 from wreneye.local_cams import CameraPair, Clip, find_cameras
 from wreneye.ortho_view import build_scene
-from wreneye.settings import get_settings
+from wreneye.settings import AppSettings, apply_settings, get_settings, resolve_goal_rig
 from wreneye import ui as ui_helpers
 from wreneye.app_common import should_open_instant_replay
 from wreneye.web_errors import (
@@ -478,6 +478,15 @@ class WebSession:
                         pass
         if cams is not None:
             cams.close()
+
+    def _rig(self) -> AppSettings:
+        """The settings, with the goal the open demo was filmed on."""
+        s = get_settings()
+        demo = get_demo(self.demo_name) if self.mode == "demo" and self.demo_name else None
+        if demo is None or not demo.gaa_goal:
+            return s
+        baseline, behind, _ = resolve_goal_rig(s, gaa_goal=True)
+        return replace(s, gaa_goal=True, baseline_m=baseline, behind_m=behind)
 
     def _open_demo(self, name: str | None) -> None:
         demo = get_demo(name)
@@ -1045,7 +1054,11 @@ class WebSession:
         with self._decide_lock:
             if job is not None and job != self._watch_id:
                 return None
-            return self._decide_locked(frames_l, frames_r, fps=fps, times=times, job=job)
+            apply_settings(self._rig())  # the post thickness is read from there
+            try:
+                return self._decide_locked(frames_l, frames_r, fps=fps, times=times, job=job)
+            finally:
+                apply_settings(get_settings())
 
     def _decide_locked(
         self,
@@ -1069,7 +1082,7 @@ class WebSession:
         from wreneye.cam_angles import stereo_projs
         from wreneye.stereo_config import camera_positions
 
-        s = get_settings()
+        s = self._rig()
         h, w = frames_l[0].shape[:2]
         data = self.plane_snap if isinstance(self.plane_snap, dict) else {}
         # Mouth / cam spacing = settings only (never plane.json / click span)
@@ -1245,7 +1258,7 @@ class WebSession:
             from wreneye import stereo_config as scfg
             from wreneye.stereo_calibrate import make_proj_for_side
 
-            s = get_settings()
+            s = self._rig()
             hl, wl = frames_l[0].shape[:2]
             hr, wr = frames_r[0].shape[:2]
             baseline = float(s.baseline_m)
@@ -1328,7 +1341,7 @@ class WebSession:
         except Exception as exc:  # noqa: BLE001
             LOG.warn(f"Replay overlay bake skipped: {exc}")
 
-        s = get_settings()
+        s = self._rig()
         scene = build_scene(result, baseline_m=s.baseline_m, gaa=s.gaa_goal)
         metrics0 = self._metrics_for_frame(result, 0)
         conf = float(getattr(result, "confidence", 0.0) or 0.0)
@@ -1376,7 +1389,7 @@ class WebSession:
     def _metrics_for_frame(self, result: EventResult | None, frame_i: int) -> str:
         if result is None:
             return ""
-        s = get_settings()
+        s = self._rig()
         call_base = float(getattr(result, "call_baseline_m", 0.0) or 0.0) or float(
             s.baseline_m
         )
@@ -1734,7 +1747,7 @@ class WebSession:
             raise ValueError("No frame for plane snap")
         h, w = fl.shape[:2]
         hr, wr = fr.shape[:2]
-        s = get_settings()
+        s = self._rig()
 
         clicks = self.align.to_state()
 
@@ -1781,7 +1794,7 @@ class WebSession:
         if not fit.ok:
             raise align_need_more(fit.note or "Plane lock failed")
 
-        s = get_settings()
+        s = self._rig()
         path = self._plane_file()
         plane.save_plane(
             s.baseline_m,
@@ -1820,8 +1833,12 @@ class WebSession:
         return plane.PLANE_PATH
 
     def _load_plane(self) -> None:
-        """A demo without posts of its own falls back to the cameras' posts."""
-        data = plane.load_plane(self._plane_file()) or plane.load_plane()
+        """Posts marked here, else the ones that came with the demo, else the cameras'."""
+        data = plane.load_plane(self._plane_file())
+        demo = get_demo(self.demo_name) if self.mode == "demo" and self.demo_name else None
+        if not data and demo is not None:
+            data = plane.load_plane(demo.posts)
+        data = data or plane.load_plane()
         self.plane_snap = data or None
         self.aligned = bool(data)
         self._live_post_ov = {"key": None, "l": None, "r": None}

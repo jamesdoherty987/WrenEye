@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "source": "rendered",
+  "rotate_deg": 270,
+  "rotate_left_deg": 270,
+  "rotate_right_deg": 270,
+  "flip_left": false,
+  "flip_right": false,
+  "fps": 60.0,
+  "n_frames": 204,
+  "duration_s": 3.4,
+  "gaa_goal": true,
+  "expected_call": "GOAL",
+  "geometry_trusted": true,
+  "crossing_xyz": [
+    -0.9,
+    4.6,
+    0.0
+  ],
+  "crossing_frame": 114
+}
