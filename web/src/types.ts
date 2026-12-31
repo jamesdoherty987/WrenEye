@@ -55,7 +55,17 @@ export type OrthoScene = {
   ball: ([number, number, number, number] | null)[];
   /** [frame, x, y, z], drawn up to the current frame; passes through `cross`. */
   trail: [number, number, number, number][];
-  cross: { x: number; y: number | null; from_image: boolean; frame: number | null } | null;
+  cross: {
+    x: number;
+    y: number | null;
+    from_image: boolean;
+    frame: number | null;
+    /** How far off x may be, 19 times in 20. */
+    doubt?: number | null;
+    speed_kmh?: number | null;
+  } | null;
+  /** It came off a post, whether or not it then crossed. */
+  hit_post?: boolean;
   summary: string;
   cams: {
     side: "L" | "R";
@@ -219,6 +229,9 @@ export type TestResult = {
   cross?: Vec3 | null;
   cross_frame?: number | null;
   cross_error_cm?: number | null;
+  /** What the app itself expected, 19 times in 20. */
+  doubt_cm?: number | null;
+  speed_kmh?: number | null;
   track_error_cm?: number | null;
   /** Pictures where both cameras followed the ball, of those where they could. */
   seen?: number;

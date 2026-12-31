@@ -33,7 +33,7 @@ from wreneye.ball_kalman import BallKalman
 from wreneye.cam_orient import load_cam_orient, orient_side
 from wreneye.lens_calib import load_lens_calib
 from wreneye.motion_finder import ReadyBoxes
-from wreneye.one_camera import one_camera_call
+from wreneye.flight_fit import Goal, Verdict, judge
 from wreneye.sky_motion import (
     SkyMotionDetector,
     box_overlaps_motion,
@@ -200,6 +200,9 @@ class EventResult:
     confidence: float = 0.0  # 0–100 call confidence
     confidence_note: str = ""
     cam_projs: tuple[np.ndarray, np.ndarray] | None = None  # P1, P2 behind the 3D
+    speed_ms: float | None = None  # ball speed at the line
+    cross_doubt_m: float | None = None  # how far off the crossing may be, sideways
+    hit_post: bool = False
 
 
 def shrink(frame: np.ndarray, scale: float) -> np.ndarray:
@@ -1621,8 +1624,8 @@ def decide_from_dets(
     Stereo Z=0 preferred; 2D yellow-line only if both cams see the ball and
     we can paint the mark on L and R. XYZ only on both-cam frames.
 
-    wh (picture size) lets a shot that one camera followed be called when it is
-    well clear of the posts (one_camera.py).
+    wh (picture size) lets the whole flight be fitted at once (flight_fit.py),
+    which then makes the call.
     """
     mouth_l = mouth_r = None
     if align_clicks is not None:
@@ -1648,7 +1651,11 @@ def decide_from_dets(
         world_xyz[i] = plane_xyz[i] = None
 
     frame_xyz = _shift_z(plane_xyz, z_shift)
-    frame_xyz, z_flipped = _ensure_field_positive_z(frame_xyz, pace)
+    # Marked posts on a full-size goal settle which side is the field, so there a
+    # ball coming back out from behind is just that. Test rigs may be mirrored.
+    z_flipped = False
+    if not (call_baseline > 3.0 and align_clicks is not None and align_clicks.both_posts_ready()):
+        frame_xyz, z_flipped = _ensure_field_positive_z(frame_xyz, pace)
     if z_flipped:
         world_xyz = [
             None if p is None else (float(p[0]), float(p[1]), float(p[2]) + z_shift)
@@ -1670,11 +1677,12 @@ def decide_from_dets(
     cross_z_a = 0.0
     cross_z_b = 0.0
     final = EventCall.NO_CROSS
-    from_2d_bar = False
+    from_2d_bar = measured = False
     call_x_2d: float | None = None
     plane_z = 0.0
     if n_same >= MIN_STEREO_FOR_CALL:
         crossing, tag, fi = _find_one_way_crossing(samples, frame_xyz, plane_z, pace)
+        measured = tag.startswith("cross Z")  # the ball was seen on both sides of the line
         if crossing is not None and fi is not None:
             cross_i_b = int(fi)
             prev = [
@@ -1864,25 +1872,44 @@ def decide_from_dets(
         from_2d_bar = False
         call_x_2d = None
 
-    lone = None
-    if final == EventCall.NO_CROSS and wh is not None:
-        ball_r = float(plane.BALL_RADIUS_M)
-        lone = one_camera_call(
-            [fd.det_l for fd in dets], [fd.det_r for fd in dets], P1, P2, pos_l, pos_r,
-            half=0.5 * call_baseline, post_w=float(plane.POST_WIDTH_M), radius=ball_r,
+    # One flight through everything both cameras saw. It has the last word: the
+    # steps above only stand when the sightings don't add up to a ball in flight.
+    verdict = None
+    if wh is not None and not z_shift and not z_flipped:
+        verdict = judge(
+            [fd.det_l for fd in dets], [fd.det_r for fd in dets], P1, P2,
+            Goal(0.5 * call_baseline, float(plane.POST_WIDTH_M), float(plane.BALL_RADIUS_M)),
             fps=float(fps or TUNED_FPS), wh=wh,
         )
-    if lone is not None:
-        kind, shot = lone
-        final = _call_to_event(kind)
-        crossing = (shot.x, shot.y, 0.0)
-        at = (shot.x, shot.y, z_shift)
-        crossing_uv_l, crossing_uv_r = _project_xyz_uv(at, P1), _project_xyz_uv(at, P2)
-        crossing_frame_i = mark_frame_i = int(min(len(dets) - 1, math.ceil(shot.frame)))
-        for i, p in shot.path.items():
-            frame_xyz[i] = p
-            world_xyz[i] = (p[0], p[1], p[2] + z_shift)
-        note += f"; {'right' if shot.side else 'left'} camera alone X={shot.x:+.2f}±{shot.sigma:.2f} {kind}"
+    if verdict is not None:
+        final = _call_to_event(verdict.call) or EventCall.NO_CROSS
+        crossing = crossing_uv_l = crossing_uv_r = call_x_2d = None
+        crossing_frame_i = mark_frame_i = None
+        from_2d_bar = False
+        for i, p in verdict.path.items():
+            frame_xyz[i] = world_xyz[i] = p
+        if verdict.cross is not None and final != EventCall.NO_CROSS:
+            crossing = (*verdict.cross, 0.0)
+            crossing_frame_i = mark_frame_i = int(np.clip(math.ceil(verdict.frame), 0, len(dets) - 1))
+            over = None if final == EventCall.POST else _whole_ball_over(
+                crossing, frame_xyz, crossing_frame_i, float(plane.BALL_RADIUS_M),
+            )
+            at = crossing
+            if over is not None:
+                at, mark_frame_i = over
+            crossing_uv_l, crossing_uv_r = _project_xyz_uv(at, P1), _project_xyz_uv(at, P2)
+        note += f"; flight: {verdict.note()}"
+
+    unsure = verdict is not None and not verdict.call
+    if verdict is None and wh is not None and call_baseline > 3.0 and final != EventCall.NO_CROSS and not measured:
+        # On a full-size goal a guess from one picture has been a point given for a
+        # ball that came back off the post. Better to say so.
+        unsure = True
+        final = EventCall.NO_CROSS
+        crossing = crossing_uv_l = crossing_uv_r = call_x_2d = None
+        crossing_frame_i = mark_frame_i = None
+        from_2d_bar = False
+        note += "; not measured through the line, so no call"
 
     path = [p for p in frame_xyz if p is not None]
     if (
@@ -1906,17 +1933,16 @@ def decide_from_dets(
         cross_i_b=cross_i_b,
         aligned=align_clicks is not None and align_clicks.both_posts_ready(),
     )
-    if lone is not None:
-        shot = lone[1]
-        half = 0.5 * call_baseline
-        gap = half - abs(shot.x) if lone[0] == "goal" else abs(shot.x) - half
-        conf = round(float(np.clip(40.0 + 4.0 * gap / max(shot.sigma, 0.02), 40.0, 65.0)))
-        conf_note = "seen by one camera"
+    if unsure and verdict is None:
+        conf, conf_note = 0.0, "not seen well enough to call"
+    if verdict is not None:
+        conf, conf_note = verdict.confidence(), verdict.reason()
     note = f"{note}; conf {conf:.0f}% ({conf_note})"
 
     return EventResult(
         call=final,
-        banner=_banner_for(final, n_same),
+        # Not seen well enough isn't the same as seen to stay out
+        banner="NO CALL" if unsure else _banner_for(final, n_same),
         path_xyz=path,
         frame_xyz=frame_xyz,
         frame_xyz_world=list(world_xyz),
@@ -1940,6 +1966,9 @@ def decide_from_dets(
         message=note,
         confidence=conf,
         confidence_note=conf_note,
+        speed_ms=verdict.speed if verdict is not None and crossing is not None else None,
+        cross_doubt_m=verdict.sigma if verdict is not None and crossing is not None else None,
+        hit_post=verdict is not None and verdict.hit_post,
     )
 
 
@@ -2370,6 +2399,8 @@ class DecideWorker:
                     bar_l=getattr(job, "bar_l", None),
                     bar_r=getattr(job, "bar_r", None),
                     align_clicks=getattr(job, "align_clicks", None),
+                    fps=float(job.fps) if job.fps else None,
+                    wh=job.frames_l[0].shape[1::-1] if job.frames_l else None,
                 )
                 result.frames_l = job.frames_l
                 result.frames_r = job.frames_r

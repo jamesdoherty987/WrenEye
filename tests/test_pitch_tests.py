@@ -5,7 +5,9 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from wreneye import one_camera, pitch_tests, web_api
+from tools import flight_check
+from wreneye import pitch_tests, web_api
+from wreneye.flight_fit import Goal, judge, visible
 from wreneye.motion_finder import MotionFinder
 
 SHOT = "fast_middle"
@@ -56,14 +58,21 @@ def _camera(side):
 P = [_camera(-1), _camera(1)]
 
 
-def _flight(x, y, vx, vy, vz, seconds=0.35, size=1.0, noise=0.8):
-    """What each camera sees of a ball crossing at (x, y): one list of boxes a side."""
+GOAL = Goal(half=3.25, post_w=0.15, radius=0.11)
+
+
+def _flight(x, y, vx, vy, vz, seconds=0.35, size=1.0, noise=0.8, hits=False):
+    """
+    What each camera sees of a ball crossing at (x, y): one list of boxes a side.
+    With hits it meets the post there instead, and comes back out.
+    """
     rng = np.random.default_rng(5)
     out = [[], []]
     for t in np.arange(-seconds, seconds, 1 / 60):
-        at = np.array([x + vx * t, y + vy * t - 4.905 * t * t, vz * t])
-        for k, side in enumerate((-1, 1)):
-            if not one_camera.sees_ball(P[k], POS[k], at, (800, 1280), half=3.25, post_w=0.15, radius=0.11):
+        way = -0.5 if hits and t > 0 else 1.0
+        at = np.array([x + vx * t * way, y + vy * t - 4.905 * t * t, 0.17 * hits + vz * t * way])
+        for k in (0, 1):
+            if not visible(P[k], POS[k], at, (800, 1280), GOAL):
                 out[k].append(None)
                 continue
             u, v, w = P[k] @ np.append(at, 1)
@@ -73,34 +82,68 @@ def _flight(x, y, vx, vy, vz, seconds=0.35, size=1.0, noise=0.8):
     return out
 
 
-def _lone(dets):
-    return one_camera.one_camera_call(*dets, *P, *POS, half=3.25, post_w=0.15, radius=0.11, fps=60, wh=(800, 1280))
+def _judge(dets):
+    return judge(*dets, *P, GOAL, fps=60, wh=(800, 1280))
 
 
 @pytest.mark.parametrize("size", [0.92, 1.0, 1.08])
 def test_a_clear_wide_is_called_from_one_camera(size):
     dets = _flight(5.0, 11.0, 1.0, -3.0, -16.0, size=size)
     assert not any(dets[1])  # the right post hides it
-    call, shot = _lone(dets)
-    assert call == "wide" and abs(shot.x - 5.0) < 0.7
+    got = _judge(dets)
+    assert got.call == "wide" and abs(got.cross[0] - 5.0) < 3 * got.sigma
+    assert got.sigma > 0.1  # and it knows that's a rough measurement
 
 
 def test_a_wide_that_drifts_behind_the_post_is_called():
     dets = _flight(4.2, 9.6, 9.1, -0.4, -17.0)
     assert 3 <= sum(d is not None for d in dets[1]) < sum(d is not None for d in dets[0])
-    call, shot = _lone(dets)
-    assert call == "wide" and abs(shot.x - 4.2) < 0.1  # both had it for a while, so it's close
+    got = _judge(dets)
+    assert got.call == "wide" and abs(got.cross[0] - 4.2) < 0.1  # both had it for a while, so it's close
 
 
 def test_one_camera_leaves_a_close_ball_uncalled():
     left, _ = _flight(3.5, 11.0, 0.5, -3.0, -16.0)
-    assert _lone((left, [None] * len(left))) is None
+    assert _judge((left, [None] * len(left))).call == ""
 
 
 def test_one_camera_does_not_trust_what_the_other_should_have_seen():
     left, right = _flight(0.5, 9.0, 0.5, -3.0, -16.0)
     assert any(right)
-    assert _lone((left, [None] * len(left))) is None
+    assert _judge((left, [None] * len(left))).call == ""
+
+
+def test_both_cameras_measure_the_crossing_closely():
+    got = _judge(_flight(2.9, 5.0, 3.0, -2.0, -18.0))
+    assert got.call == "goal" and got.confidence() >= 95
+    assert np.hypot(got.cross[0] - 2.9, got.cross[1] - 5.0) < 0.02
+    assert abs(got.speed - np.linalg.norm([3, 2, 18])) < 1.0
+
+
+def test_a_ball_on_the_edge_is_not_called_with_confidence():
+    got = _judge(_flight(3.14, 9.0, 1.0, -2.0, -18.0))
+    assert got.confidence() < 80
+
+
+@pytest.mark.parametrize("side", [-1, 1])
+def test_a_ball_that_comes_back_off_a_post_is_not_a_point(side):
+    """It passes between the posts on screen, which used to be enough for a point."""
+    dets = _flight(side * 3.28, 4.5, side * 4.0, -3.0, -24.0, hits=True)
+    got = _judge(dets)
+    assert got.call == "post" and got.hit_post and got.cross is None
+
+
+def test_a_ball_coming_out_from_behind_is_not_a_point():
+    got = _judge(_flight(0.5, 6.0, 0.5, 1.0, 12.0))
+    assert got.call in ("", "no_cross")
+
+
+def test_flights_nobody_tuned_for():
+    """Random kicks through the whole call: hardly any wrong, and none a mile off."""
+    rows = [flight_check.check((99, i, 60.0, 0.8, 0.08, 0.0)) for i in range(150)]
+    wrong = [r for r in rows if r["got"] not in (r["want"], "no_cross")]
+    assert sum(r["got"] == r["want"] for r in rows) >= 0.87 * len(rows)
+    assert len(wrong) <= 3 and all(r["gap"] is not None and r["gap"] < 5 for r in wrong)
 
 
 @pytest.fixture

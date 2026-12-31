@@ -31,6 +31,8 @@ export function GoalMap({
         role="img"
         aria-label="Where every shot crossed the goal line"
       >
+        {/* Seen from the pitch, like the video, so the right post is on the left */}
+        <g transform="scale(-1 1)">
         <rect x={-60} y={-ground} width={120} height={9} fill="#12231a" />
         <rect x={-HALF} y={-high - 9} width={2 * HALF} height={high + 9} fill="#5fd68a" opacity={0.08} />
         {[-1, 1].map((s) => (
@@ -59,6 +61,12 @@ export function GoalMap({
             </a>
           );
         })}
+        </g>
+        {[-1, 1].map((s) => (
+          <text key={s} x={-s * post} y={-ground + 0.66} textAnchor="middle" fontSize={0.8} fontWeight={700} fill="#edf0ea" fillOpacity={0.7}>
+            {s < 0 ? "L" : "R"}
+          </text>
+        ))}
       </svg>
       <div className="pointer-events-none absolute inset-x-0 top-0 truncate bg-gradient-to-b from-ink-950 to-transparent px-2.5 pb-4 pt-2 text-[12px] font-semibold text-paper/80">
         {now ? `${now.title}${lit?.cross_error_cm != null ? `, ${lit.cross_error_cm.toFixed(1)} cm off` : ""}` : ""}

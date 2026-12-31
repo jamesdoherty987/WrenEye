@@ -58,6 +58,8 @@ python -m wreneye.pitch_tests                # every shot
 python -m wreneye.pitch_tests fast birds     # shots with these words in their id
 ```
 
+To see how the call does on shots nobody tuned it for, `python tools/flight_check.py` makes thousands of random flights, with drag, spin, bounces off the posts and gaps in the tracking, and scores them in about half a minute. It skips the pictures, so it tests the measuring and the call, not finding the ball. `--seed` gives other flights, `--marks 3` marks the posts 3 pixels off.
+
 With a trained model installed the runs use it. Without one they find the ball by its movement, which only suits clips like these.
 
 Only the app's own page can use the API: requests from other websites are refused. On the default address it also refuses any host name but this computer's.
@@ -78,7 +80,12 @@ The laptop's own camera and phones are skipped when picking; on a Mac each camer
 **Replay drawing:** every Call replay (Qt and web) shows a to-scale plan, elevation and end view beside the video. Key **V** hides it. Faint red shows the cameras: position, line of sight (dotted) and field of view (shaded).
 Ball radius is half `ball_diameter_m` (11 cm); post radius 1.5 cm, or 7.5 cm with `--gaa-goal` (also accepted by `python -m wreneye.web`).
 
+**Close-up, 3D or Measured:** the close-up shows the ball and the nearer post at their real size, with the gap between them. A pale band around the ball is how far off the measurement may be. **Auto** speed slows right down as the ball reaches the line. The plan view has the field at the top.
+
 **Point, post or wide:** a point needs the whole ball inside the posts. Wide needs the whole ball past the *outer* face of the post. Anything between is off the post.
+A ball that hits a post and comes back out is off the post too.
+
+**How the call is made** (`wreneye/flight_fit.py`): one flight, with gravity, drag, a little swerve and at most one bounce, is fitted to everything both cameras saw. The app then tries 400 flights within the doubt that's left. "Sure" is the share of them that agree with the call. When only one camera followed the ball, a call is made only if at least 97 in 100 agree. Otherwise it says **No call**, which isn't the same as "Still in play".
 
 The Qt shell (`python wreneye.py`) remains available as a fallback.
 

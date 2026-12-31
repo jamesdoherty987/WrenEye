@@ -9,7 +9,7 @@ import { PlayButtons, Timeline, TransportBar, type Span } from "../Transport";
 import { Button, CallTag, Notice, cx } from "../ui";
 import { CamView } from "./CamView";
 import { Crossing } from "./Crossing";
-import { HALF, POST_W, type Show } from "./draw";
+import { BALL_R, HALF, POST_W, type Show } from "./draw";
 import { useClip } from "./useClip";
 
 const Scene3D = lazy(() => import("../Scene3D"));
@@ -195,7 +195,16 @@ export function ShotDetail({
           </Suspense>
           <section className="relative flex min-h-[280px] flex-col bg-ink-850">
             <h2 className="eyebrow absolute left-2.5 top-2.5 z-10 bg-ink-950/85 px-2 py-1.5">At the goal line, to scale</h2>
-            <Crossing shot={shot} track={track} className="flex-1" />
+            <Crossing
+              goal={{ half: HALF, postW: POST_W, ballR: BALL_R, top: shot.post_top }}
+              got={track?.cross ?? null}
+              truth={shot.cross}
+              doubt={track?.doubt_cm != null ? track.doubt_cm / 100 : null}
+              color={callInfo(track?.call).hex}
+              from="pitch"
+              empty={shot.no_ball ? "There’s no ball in this shot, so nothing crosses the line." : "The ball never crosses the line in this shot."}
+              className="flex-1"
+            />
           </section>
         </div>
       </div>
@@ -248,6 +257,7 @@ function Facts({ shot, result }: { shot: TestShot; result: TestRun["results"][nu
   const cm = (v?: number | null) => (v == null ? "–" : `${v.toFixed(1)} cm`);
   const rows: [string, string][] = [
     ["Off at the goal line", cm(result?.cross_error_cm)],
+    ["It expected to be within", cm(result?.doubt_cm)],
     ["Off in flight, typically", cm(result?.track_error_cm)],
     ["Tracked by both", result?.seen == null ? "–" : result.seen ? `${result.seen} pictures` : "Only one saw it"],
     ["Height over the bar", shot.cross ? `${shot.cross[1].toFixed(1)} m` : "–"],
