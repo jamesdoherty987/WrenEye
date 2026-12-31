@@ -85,6 +85,13 @@ def test_a_clear_wide_is_called_from_one_camera(size):
     assert call == "wide" and abs(shot.x - 5.0) < 0.7
 
 
+def test_a_wide_that_drifts_behind_the_post_is_called():
+    dets = _flight(4.2, 9.6, 9.1, -0.4, -17.0)
+    assert 3 <= sum(d is not None for d in dets[1]) < sum(d is not None for d in dets[0])
+    call, shot = _lone(dets)
+    assert call == "wide" and abs(shot.x - 4.2) < 0.1  # both had it for a while, so it's close
+
+
 def test_one_camera_leaves_a_close_ball_uncalled():
     left, _ = _flight(3.5, 11.0, 0.5, -3.0, -16.0)
     assert _lone((left, [None] * len(left))) is None

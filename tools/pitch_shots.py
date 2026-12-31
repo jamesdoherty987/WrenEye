@@ -94,14 +94,14 @@ def _tests() -> dict[str, Shot]:
     S = Shot
     out = {
         # Pace
-        "fast_close_right": S("Flat out past the right camera", 2.70, 3.3, 1.0, 34, 32, "clear", "Fast", "115 km/h, about 3 m from the lens"),
-        "fast_close_left": S("Flat out past the left camera", -2.75, 3.4, -4.0, 30, 34, "stadium", "Fast", "122 km/h, about 3 m from the lens"),
-        "fast_middle": S("Rocket through the middle", 0.3, 3.9, 0.0, 40, 38, "day", "Fast", "137 km/h"),
-        "fast_wide": S("Rocket wide", 4.6, 9.8, 1.0, 34, 30, "overcast", "Fast", "108 km/h, a metre outside"),
-        "fast_night": S("Fast under lights", -1.6, 4.4, 5.0, 36, 33, "night", "Fast", "119 km/h in the dark"),
-        "fast_close_rain": S("Flat out past the camera, in rain", 2.85, 3.5, 6.0, 33, 33, "rain", "Fast", "119 km/h, just inside the near post"),
-        "fast_close_sunset": S("Flat out at the left post, low sun", -3.33, 4.0, 3.0, 34, 31, "sunset", "Fast", "112 km/h, straight at the upright"),
-        "fast_high": S("Rocket over the top", 1.8, 12.0, -3.0, 38, 30, "stadium", "Fast", "108 km/h, 14.6 m up"),
+        "fast_close_right": S("Flat out past the right camera", 2.70, 3.3, 1.0, 34, 32, "clear", "Fast", "about 3 m from the lens"),
+        "fast_close_left": S("Flat out past the left camera", -2.75, 3.4, -4.0, 30, 34, "stadium", "Fast", "about 3 m from the lens"),
+        "fast_middle": S("Rocket through the middle", 0.3, 3.9, 0.0, 40, 38, "day", "Fast", "straight between the posts"),
+        "fast_wide": S("Rocket wide", 4.6, 9.8, 1.0, 34, 30, "overcast", "Fast", "a metre outside"),
+        "fast_night": S("Fast under lights", -1.6, 4.4, 5.0, 36, 33, "night", "Fast", "in the dark"),
+        "fast_close_rain": S("Flat out past the camera, in rain", 2.85, 3.5, 6.0, 33, 33, "rain", "Fast", "just inside the near post"),
+        "fast_close_sunset": S("Flat out at the left post, low sun", -3.33, 4.0, 3.0, 34, 31, "sunset", "Fast", "straight at the upright"),
+        "fast_high": S("Rocket over the top", 1.8, 12.0, -3.0, 38, 30, "stadium", "Fast", "14.6 m up"),
         "slow_drop": S("Dying ball", 0.8, 3.4, 3.0, 17, 8.5, "day", "Slow and dropping", "just makes it over"),
         "steep_drop": S("Dropping out of the sky", -0.6, 4.2, -5.0, 38, 11, "clear", "Slow and dropping", "a very high kick falling steeply"),
         "slow_mist": S("Slow, in mist", 1.5, 4.0, 2.0, 19, 9.5, "mist", "Slow and dropping"),
@@ -136,7 +136,7 @@ def _tests() -> dict[str, Shot]:
         # Past what the cameras can do
         "low_over_bar": S("Just over the bar", 0.2, 0.55, 3.0, 30, 17, "day", "Blind spots", "50 cm over the middle of the bar",
                           limit="Both cameras look up, so they can't see a ball this low in the middle."),
-        "past_the_lens": S("Right past the lens", 2.95, 1.15, 2.0, 32, 31, "day", "Blind spots", "112 km/h, a metre from the right camera",
+        "past_the_lens": S("Right past the lens", 2.95, 1.15, 2.0, 32, 31, "day", "Blind spots", "a metre from the right camera",
                            limit="Only the right camera sees it: it's below the left camera's view."),
         "one_camera": S("Low by the right post", 2.4, 1.7, -4.0, 32, 20, "clear", "Blind spots",
                         limit="Only the right camera sees it: it's below the left camera's view."),

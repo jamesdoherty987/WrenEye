@@ -118,7 +118,7 @@ export function ShotDetail({
           <div className="min-w-0">
             <h1 className="display truncate text-xl">{shot.title}</h1>
             <p className="mt-1.5 truncate text-[13px] text-paper/60">
-              {[shot.about, shot.look_title.toLowerCase(), shot.speed_kmh && !shot.about.includes("km/h") ? `${shot.speed_kmh} km/h` : ""].filter(Boolean).join(", ")}
+              {[shot.about, shot.look_title.toLowerCase(), shot.speed_kmh ? `${shot.speed_kmh} km/h` : ""].filter(Boolean).join(", ")}
             </p>
           </div>
           {result ? (
@@ -194,7 +194,7 @@ export function ShotDetail({
             {flight ? <Scene3D goal={goal} truth={truth} track={flown} frame={clip.frame} show={show} className="max-lg:min-h-[340px]" /> : <div className="bg-ink-850" />}
           </Suspense>
           <section className="relative flex min-h-[280px] flex-col bg-ink-850">
-            <h2 className="eyebrow absolute left-3 top-3 z-10">At the goal line, to scale</h2>
+            <h2 className="eyebrow absolute left-2.5 top-2.5 z-10 bg-ink-950/85 px-2 py-1.5">At the goal line, to scale</h2>
             <Crossing shot={shot} track={track} className="flex-1" />
           </section>
         </div>

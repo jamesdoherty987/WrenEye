@@ -6,6 +6,9 @@ stretch near its own post that the other can't see. One camera still knows the
 direction to the ball in every picture. Its size, and how it falls under
 gravity, give the distance, which is good enough for a ball well clear of the
 posts. Anything close is left uncalled.
+
+When the other camera had the ball too, but lost it before the line, its
+pictures go into the same flight and the distance is no longer in doubt.
 """
 
 from __future__ import annotations
@@ -28,6 +31,7 @@ REACH_S = 0.08       # how far past the last sighting the line may be
 CLEAR_M = 0.08       # always this far clear of the post, on top of the doubt
 CLEAR_SIGMAS = 2.5
 LIKELY_SIGMAS = 1.5  # what the other camera rules out can't leave only unlikely distances
+MIN_SHARED = 3       # pictures the second camera needs before it counts
 MISSED_FRAMES = 4    # a ball in plain view is found in at least one of this many pictures
 
 
@@ -53,6 +57,28 @@ def _rays(P: np.ndarray, uv: np.ndarray) -> np.ndarray:
     return d * ahead[:, None]
 
 
+def _across(rays: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Two directions square to each ray."""
+    helper = np.where(np.abs(rays[:, [1]]) < 0.9, [[0.0, 1.0, 0.0]], [[1.0, 0.0, 0.0]])
+    e1 = np.cross(rays, helper)
+    e1 /= np.linalg.norm(e1, axis=1, keepdims=True)
+    return e1, np.cross(rays, e1)
+
+
+@dataclass
+class _View:
+    """What one camera saw of the ball."""
+    t: np.ndarray
+    rays: np.ndarray
+    e1: np.ndarray
+    e2: np.ndarray
+    pos: np.ndarray
+    focal: float
+    far: np.ndarray
+    trust: np.ndarray
+    off: np.ndarray | None = None
+
+
 def _longest(frames: list[int], gap: float) -> list[int]:
     runs: list[list[int]] = []
     for i in frames:
@@ -63,7 +89,9 @@ def _longest(frames: list[int], gap: float) -> list[int]:
     return max(runs, key=len, default=[])
 
 
-def fit_flight(side: int, dets: list, P: np.ndarray, pos: np.ndarray, radius: float, fps: float, wh: tuple[float, float]) -> OneCameraShot | None:
+def fit_flight(side: int, dets: list, P: np.ndarray, pos: np.ndarray, radius: float, fps: float, wh: tuple[float, float],
+               other: tuple[list, np.ndarray, np.ndarray] | None = None) -> OneCameraShot | None:
+    """The flight one camera saw. other is the second camera's (dets, P, pos), when it had the ball too."""
     def whole(d) -> bool:
         """Not cut by the edge of the picture, which moves the middle and shrinks the size."""
         x0, y0, x1, y1 = (float(v) for v in d[3][:4])
@@ -84,39 +112,49 @@ def fit_flight(side: int, dets: list, P: np.ndarray, pos: np.ndarray, radius: fl
     t0 = 0.5 * (run[0] + run[-1])
     t = (np.array(run) - t0) / fps
     n = len(run)
-    helper = np.where(np.abs(rays[:, [1]]) < 0.9, [[0.0, 1.0, 0.0]], [[1.0, 0.0, 0.0]])
-    e1 = np.cross(rays, helper)
-    e1 /= np.linalg.norm(e1, axis=1, keepdims=True)
-    e2 = np.cross(rays, e1)
+    e1, e2 = _across(rays)
+    views = [_View(t, rays, e1, e2, pos, focal, far, np.ones(n))]
+    if other is not None:
+        dets2, P2, pos2 = other
+        both = [i for i in range(run[0], run[-1] + 1) if dets2[i] is not None and whole(dets2[i])]
+        if len(both) < MIN_SHARED:
+            return None
+        rays2 = _rays(P2, np.array([[dets2[i][0], dets2[i][1]] for i in both], dtype=float))
+        views.append(_View(
+            (np.array(both) - t0) / fps, rays2, *_across(rays2), pos2, focal_px(P2),
+            np.full(len(both), float(np.median(far))), np.ones(len(both)),
+        ))
     gravity = np.array([0.0, -G, 0.0])
     slow = np.zeros(3)  # speed × velocity: what the drag works on
-    trust = np.ones(n)
     sol = cov = None
     for _ in range(9):
-        half_t2 = 0.5 * t[:, None] ** 2
-        fall = half_t2 * gravity
         rows, rhs = [np.array([[0.0] * 6 + [1.0 / DRAG_SIGMA]])], [np.array([DRAG / DRAG_SIGMA])]
-        for e, w, want in (
-            (e1, trust * focal / (PIXEL_SIGMA * far), 0.0),
-            (e2, trust * focal / (PIXEL_SIGMA * far), 0.0),
-            (rays, trust / (SIZE_SIGMA * by_size * math.sqrt(n)), by_size),
-        ):
-            rows.append(np.hstack([e, e * t[:, None], -half_t2 * (e @ slow)[:, None]]) * w[:, None])
-            rhs.append((want + e @ pos - np.sum(e * fall, axis=1)) * w)
+
+        def measured(view: _View, e: np.ndarray, w: np.ndarray, want) -> None:
+            half_t2 = 0.5 * view.t[:, None] ** 2
+            rows.append(np.hstack([e, e * view.t[:, None], -half_t2 * (e @ slow)[:, None]]) * w[:, None])
+            rhs.append((want + e @ view.pos - half_t2[:, 0] * (e @ gravity)) * w)
+
+        for view in views:
+            w = view.trust * view.focal / (PIXEL_SIGMA * view.far)
+            measured(view, view.e1, w, 0.0)
+            measured(view, view.e2, w, 0.0)
+        measured(views[0], rays, views[0].trust / (SIZE_SIGMA * by_size * math.sqrt(n)), by_size)
         A, b = np.vstack(rows), np.concatenate(rhs)
         try:
             cov = np.linalg.inv(A.T @ A)
         except np.linalg.LinAlgError:
             return None
         sol = cov @ (A.T @ b)
-        p = sol[:3] + sol[3:6] * t[:, None] + fall - half_t2 * sol[6] * slow
-        rel = p - pos
-        far = np.maximum(np.sum(rel * rays, axis=1), 0.3)
-        off = focal * np.hypot(np.sum(rel * e1, axis=1), np.sum(rel * e2, axis=1)) / far
-        trust = 1.0 / np.maximum(1.0, off / (2.5 * PIXEL_SIGMA))
+        for view in views:
+            half_t2 = 0.5 * view.t[:, None] ** 2
+            rel = sol[:3] + sol[3:6] * view.t[:, None] + half_t2 * (gravity - sol[6] * slow) - view.pos
+            view.far = np.maximum(np.sum(rel * view.rays, axis=1), 0.3)
+            view.off = view.focal * np.hypot(np.sum(rel * view.e1, axis=1), np.sum(rel * view.e2, axis=1)) / view.far
+            view.trust = 1.0 / np.maximum(1.0, view.off / (2.5 * PIXEL_SIGMA))
         pull = gravity - sol[6] * slow
         slow = float(np.linalg.norm(sol[3:6])) * sol[3:6]
-    if float(np.sqrt(np.mean(np.minimum(off, 40.0) ** 2))) > MAX_RESIDUAL_PX:
+    if any(float(np.sqrt(np.mean(np.minimum(view.off, 40.0) ** 2))) > MAX_RESIDUAL_PX for view in views):
         return None  # it bounced, or it isn't one ball in free flight
 
     at = lambda s: sol[:3] + sol[3:6] * s + 0.5 * s * s * pull
@@ -180,10 +218,20 @@ def one_camera_call(
     best: tuple[int, str, OneCameraShot] | None = None
     for side in (0, 1):
         other = 1 - side
-        shot = fit_flight(side, dets[side], Ps[side], pos[side], radius, fps, wh)
-        if shot is None or sum(d is not None for d in dets[other]) > 2:
+        shared = sum(d is not None for d in dets[other]) >= MIN_SHARED
+        shot = fit_flight(side, dets[side], Ps[side], pos[side], radius, fps, wh,
+                          (dets[other], Ps[other], pos[other]) if shared else None)
+        if shot is None:
             continue
         path = np.array(list(shot.path.values()))
+        if shared:
+            # Both had it, so the distance is known: only the doubt at the posts counts
+            clear = CLEAR_M + CLEAR_SIGMAS * shot.sigma
+            kind = ("goal" if half - abs(shot.x) - radius >= clear else
+                    "wide" if abs(shot.x) - radius - half - post_w >= clear else "")
+            if kind and (best is None or len(path) > best[0]):
+                best = (len(path), kind, shot)
+            continue
         across = shot.x - pos[side][0]
         if abs(across) < 0.05:
             continue

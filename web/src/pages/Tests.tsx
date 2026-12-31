@@ -230,6 +230,7 @@ export function TestsPage() {
 function Score({ run, before }: { run: TestRun; before: TestRun | null }) {
   const s = run.score;
   const same = before && before.score.shots === s.shots ? before.score : null;
+  const worst = run.results.find((r) => !r.limit && r.cross_error_cm === s.worst_cross_error_cm);
   const up = same ? s.right - same.right : 0;
   return (
     <div className="mb-3 flex flex-wrap items-end gap-x-12 gap-y-4 border-b border-ink-600 pb-6">
@@ -247,7 +248,7 @@ function Score({ run, before }: { run: TestRun; before: TestRun | null }) {
         </div>
       </div>
       <Figure title="Typical miss at the line" value={s.cross_error_cm} was={same?.cross_error_cm} />
-      <Figure title="Worst miss at the line" value={s.worst_cross_error_cm} was={same?.worst_cross_error_cm} />
+      <Figure title="Worst miss at the line" value={s.worst_cross_error_cm} was={same?.worst_cross_error_cm} note={worst?.seen === 0 ? "only one camera saw it" : ""} />
       <Figure title="Typical miss in flight" value={s.track_error_cm} was={same?.track_error_cm} />
       <p className="ml-auto max-w-[34ch] text-pretty text-[13px] leading-relaxed text-paper/55">
         {run.finder === "model" ? "The ball was found by your trained model." : "The ball was found by its movement, because no trained model is installed."}
@@ -257,7 +258,7 @@ function Score({ run, before }: { run: TestRun; before: TestRun | null }) {
   );
 }
 
-function Figure({ title, value, was }: { title: string; value: number | null; was?: number | null }) {
+function Figure({ title, value, was, note }: { title: string; value: number | null; was?: number | null; note?: string }) {
   const change = value != null && was != null ? value - was : 0;
   return (
     <div>
@@ -271,6 +272,7 @@ function Figure({ title, value, was }: { title: string; value: number | null; wa
             {Math.abs(change).toFixed(1)}
           </span>
         ) : null}
+        {note ? <span className="ml-1 text-[13px] font-normal text-paper/55">{note}</span> : null}
       </div>
     </div>
   );
