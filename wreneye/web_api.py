@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import threading
 from collections import deque
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -36,6 +37,7 @@ from wreneye.demo_clip import list_demos
 from wreneye.event_pipeline import EVENTS_DIR, SAVED_DIR
 from wreneye.fsio import is_inside
 from wreneye.lens_calib import MIN_CAPTURES, load_lens_calib
+from wreneye.referee import qr_png
 from wreneye.settings import (
     CONFIG_UI_KEYS,
     get_settings,
@@ -53,7 +55,14 @@ COMPUTE = configure_runtime()  # GPU + CPU thread setup, before any model loads
 warn_cpu_torch_with_nvidia()
 LOG.info(f"Running on {describe_compute(COMPUTE)}")
 
-app = FastAPI(title="Wreneye", version="1.0")
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    SESSION.referee.resume()
+    yield
+    SESSION.referee.stop(remember=False)
+
+
+app = FastAPI(title="Wreneye", version="1.0", lifespan=_lifespan)
 
 
 LOOPBACK = {"localhost", "127.0.0.1", "::1"}
@@ -321,6 +330,46 @@ def settings_put(body: SettingsBody):
         LOG.action(msg)
     flat = {key: getattr(s, key) for _, key in CONFIG_UI_KEYS}
     return _ok({"settings": flat, "message": msg, "deferred": active})
+
+
+# —— the referee's watch ——
+class RefereeBody(BaseModel):
+    on: bool
+
+
+@app.get("/api/referee")
+def referee():
+    return SESSION.referee.info()
+
+
+@app.post("/api/referee")
+def referee_switch(body: RefereeBody):
+    if body.on:
+        SESSION.referee.start()
+    else:
+        SESSION.referee.stop()
+    return SESSION.referee.info()
+
+
+@app.post("/api/referee/code")
+def referee_code():
+    SESSION.referee.new_code()
+    return SESSION.referee.info()
+
+
+@app.post("/api/referee/test")
+def referee_test():
+    """Shows "Test" on every connected watch, so it can be checked before a match."""
+    SESSION.referee.publish("test", practice=True)
+    return SESSION.referee.info()
+
+
+@app.get("/api/referee/qr")
+def referee_qr():
+    links = SESSION.referee.links() if SESSION.referee.on else []
+    if not links:
+        raise HTTPException(404, "Not on a network")
+    return Response(qr_png(links[0]), media_type="image/png", headers={"Cache-Control": "no-store"})
 
 
 # —— events / saved / labels ——
