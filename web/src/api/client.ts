@@ -1,4 +1,4 @@
-import type { AppErrorBody, CameraItem, DemoItem, EventItem, LogEntry, OrthoScene, SessionState } from "../types";
+import type { AppErrorBody, CameraItem, DemoItem, EventItem, OrthoScene } from "../types";
 
 export class ApiError extends Error {
   body: AppErrorBody;
@@ -8,187 +8,100 @@ export class ApiError extends Error {
   }
 }
 
-async function parse<T>(res: Response): Promise<T> {
+async function request<T>(method: string, url: string, body?: unknown): Promise<T> {
+  const res = await fetch(url, {
+    method,
+    headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
+    // Some errors carry only `detail`; a list there means the app sent bad input
+    const detail = typeof data.detail === "string" ? data.detail : "";
     throw new ApiError({
       code: data.code || "HTTP_ERROR",
-      title: data.title || res.statusText || "Request failed",
-      detail: data.detail || "",
-      hint: data.hint || "See Activity log",
+      title: data.title || detail || res.statusText || "Request failed",
+      detail: data.title ? detail : "",
+      hint: data.hint || "",
       log_id: data.log_id || "",
     });
   }
   return data as T;
 }
 
-export async function getState(): Promise<SessionState> {
-  return parse(await fetch("/api/state"));
-}
+const get = <T>(url: string) => request<T>("GET", url);
+const post = <T>(url: string, body?: unknown) => request<T>("POST", url, body);
 
-export async function getOrthoScene(): Promise<OrthoScene | null> {
-  const data = await parse<{ scene: OrthoScene | null }>(await fetch("/api/replay/ortho"));
-  return data.scene;
-}
+export const getOrthoScene = () =>
+  get<{ scene: OrthoScene | null }>("/api/replay/ortho").then((d) => d.scene);
+export const getDemos = () => get<{ demos: DemoItem[] }>("/api/demos").then((d) => d.demos);
+export const getCameras = () =>
+  get<{ cameras: CameraItem[] }>("/api/cameras").then((d) => d.cameras);
 
-export async function getDemos(): Promise<DemoItem[]> {
-  const data = await parse<{ demos: DemoItem[] }>(await fetch("/api/demos"));
-  return data.demos;
-}
-
-export async function getCameras(): Promise<CameraItem[]> {
-  const data = await parse<{ cameras: CameraItem[] }>(await fetch("/api/cameras"));
-  return data.cameras;
-}
-
-export async function setSource(
-  mode: string,
+export function setSource(
+  mode: "demo" | "local",
   demo?: string | null,
   cams?: { left: CameraItem["id"] | null; right: CameraItem["id"] | null },
 ) {
-  return parse(
-    await fetch("/api/source", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ mode, demo: demo || null, ...cams }),
-    }),
-  );
+  return post("/api/source", { mode, demo: demo || null, ...cams });
 }
 
-export async function postAction(name: string, payload: Record<string, unknown> = {}) {
-  return parse(
-    await fetch("/api/action", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name, payload }),
-    }),
-  );
-}
-
-export async function getLogs(level = "all"): Promise<LogEntry[]> {
-  const data = await parse<{ logs: LogEntry[] }>(
-    await fetch(`/api/logs?level=${encodeURIComponent(level)}`),
-  );
-  return data.logs;
-}
-
-export async function clearLogs() {
-  return parse(await fetch("/api/logs/clear", { method: "POST" }));
-}
-
-export async function getSettings() {
-  return parse<{
-    settings: Record<string, unknown>;
-    editable: string[];
-    session_active: boolean;
-  }>(await fetch("/api/settings"));
-}
-
-export async function putSettings(updates: Record<string, unknown>) {
-  return parse(
-    await fetch("/api/settings", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ updates }),
-    }),
-  );
-}
-
-export async function getEvents(): Promise<{ events: EventItem[]; progress: { labeled: number; total_entries: number } }> {
-  return parse(await fetch("/api/events"));
-}
-
-export async function getSaved(): Promise<{ saved: EventItem[]; progress: { labeled: number; total_entries: number } }> {
-  return parse(await fetch("/api/saved"));
-}
-
-export async function putLabel(
-  kind: "event" | "saved",
-  id: string,
-  label: string,
-  note = "",
-  auto_call = "",
-  extras?: { call_correct?: boolean | null; title?: string },
+export function postAction<T = { data?: Record<string, unknown> }>(
+  name: string,
+  payload: Record<string, unknown> = {},
 ) {
-  const path = kind === "saved" ? `/api/saved/${id}/label` : `/api/events/${id}/label`;
-  return parse(
-    await fetch(path, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        label,
-        note,
-        source: kind,
-        auto_call,
-        call_correct: extras?.call_correct ?? null,
-        title: extras?.title ?? "",
-      }),
-    }),
-  );
+  return post<T>("/api/action", { name, payload });
 }
 
-export async function syncManifest(ids?: string[]) {
-  return parse(
-    await fetch("/api/labels/sync-manifest", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ids: ids ?? null }),
-    }),
+export const clearLogs = () => post("/api/logs/clear");
+
+export const getSettings = () =>
+  get<{ settings: Record<string, unknown>; editable: string[]; session_active: boolean }>(
+    "/api/settings",
   );
+export const putSettings = (updates: Record<string, unknown>) =>
+  request<{ data?: { settings: Record<string, unknown>; deferred: boolean } }>(
+    "PUT",
+    "/api/settings",
+    { updates },
+  );
+
+export const getEvents = () => get<{ events: EventItem[] }>("/api/events").then((d) => d.events);
+export const getSaved = () => get<{ saved: EventItem[] }>("/api/saved").then((d) => d.saved);
+
+export function putLabel(
+  item: Pick<EventItem, "kind" | "id" | "call" | "title">,
+  label: { label: string; note: string; call_correct: boolean | null },
+) {
+  const folder = item.kind === "saved" ? "saved" : "events";
+  return request("PUT", `/api/${folder}/${encodeURIComponent(item.id)}/label`, {
+    ...label,
+    source: item.kind,
+    auto_call: item.call,
+    title: item.title ?? "",
+  });
 }
 
-export async function patchSavedNote(id: string, note: string) {
-  return parse(
-    await fetch(`/api/saved/${id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ note }),
-    }),
-  );
-}
+export const syncManifest = () =>
+  post<{ data: { synced: number; skipped: number } }>("/api/labels/sync-manifest", { ids: null });
 
 export type CategoryOutcome = { id: string; title: string };
 
-export async function getCategories() {
-  return parse<{
-    places: string[];
-    outcomes: CategoryOutcome[];
-    verdicts: CategoryOutcome[];
-  }>(await fetch("/api/categories"));
-}
-
-export async function addPlace(name: string) {
-  return parse<{
-    ok: boolean;
-    data?: { place: string; places: string[]; outcomes: CategoryOutcome[] };
-    place?: string;
-    places?: string[];
-  }>(
-    await fetch("/api/categories/places", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name }),
-    }),
+export const getCategories = () =>
+  get<{ places: string[]; outcomes: CategoryOutcome[]; verdicts: CategoryOutcome[] }>(
+    "/api/categories",
   );
-}
 
-export async function patchSavedCategories(
+export const addPlace = (name: string) =>
+  post<{ data: { place: string; places: string[] } }>("/api/categories/places", { name }).then(
+    (d) => d.data,
+  );
+
+export function patchSaved(
   id: string,
-  fields: {
-    place?: string;
-    outcome?: string;
-    verdict?: string;
-    title?: string;
-    note?: string;
-  },
+  fields: { place?: string; outcome?: string; verdict?: string; title?: string; note?: string },
 ) {
-  return parse(
-    await fetch(`/api/saved/${encodeURIComponent(id)}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(fields),
-    }),
-  );
+  return request("PATCH", `/api/saved/${encodeURIComponent(id)}`, fields);
 }
 
 export type TrainVideo = {
@@ -220,210 +133,66 @@ export type TrainStats = {
   model_path: string | null;
 };
 
-export type TrainStripFrame = { i: number; status: string; boxes?: number[][] };
+export type TrainCounts = { ball: number; negative: number; skip: number; todo: number; done: number };
+export type TrainAction = "ball" | "negative" | "skip" | "clear";
+export type TrainJob = {
+  running: boolean;
+  started_at: number | null;
+  log_tail: string[];
+  last: { ok: boolean; code: number; finished_at: number } | null;
+  stats: TrainStats;
+};
 
-export async function getTrainVideos() {
-  return parse<{ videos: TrainVideo[]; stats: TrainStats }>(await fetch("/api/train/videos"));
-}
+/** Ids with a slash (saved and demo clips) use --- in the address. */
+const trainUrl = (videoId: string) =>
+  `/api/train/videos/${encodeURIComponent(videoId.replace(/\//g, "---"))}`;
 
-/** Path-safe video id (saved/demo use --- instead of /). */
-function trainVidEnc(videoId: string) {
-  return encodeURIComponent(videoId.replace(/\//g, "---"));
-}
+export const getTrainVideos = () =>
+  get<{ videos: TrainVideo[]; stats: TrainStats }>("/api/train/videos");
 
-export async function getTrainVideoMeta(videoId: string) {
-  return parse<TrainVideo>(await fetch(`/api/train/videos/${trainVidEnc(videoId)}/meta`));
-}
-
-export async function getTrainStrip(videoId: string, start: number, count: number) {
-  return parse<{ frames: TrainStripFrame[] }>(
-    await fetch(`/api/train/videos/${trainVidEnc(videoId)}/strip?start=${start}&count=${count}`),
-  );
-}
-
-export async function getTrainOverview(videoId: string, buckets = 180) {
-  return parse<{ buckets: TrainStripFrame[]; n_frames: number }>(
-    await fetch(`/api/train/videos/${trainVidEnc(videoId)}/overview?buckets=${buckets}`),
-  );
-}
-
-export async function getTrainLabels(videoId: string) {
-  return parse<{
+export const getTrainLabels = (videoId: string) =>
+  get<{
     n_frames: number;
     labels: Record<string, string>;
     boxes: Record<string, number[][]>;
-    counts: { ball: number; negative: number; skip: number; todo: number; done: number };
-  }>(await fetch(`/api/train/videos/${trainVidEnc(videoId)}/labels`));
-}
+    counts: TrainCounts;
+  }>(`${trainUrl(videoId)}/labels`);
 
-export async function getTrainNextTodo(videoId: string, after = -1) {
-  return parse<{ frame_i: number | null }>(
-    await fetch(`/api/train/videos/${trainVidEnc(videoId)}/next-todo?after=${after}`),
-  );
-}
-
-export async function postTrainLabel(
+export const postTrainLabel = (
   videoId: string,
   frameI: number,
-  action: "ball" | "negative" | "skip" | "clear",
-  box?: { x: number; y: number; w: number; h: number } | null,
-) {
-  return parse<{
-    ok: boolean;
-    data: {
-      frame_i: number;
-      status: string;
-      file: string;
-      boxes: number[][];
-      next_todo: number | null;
-    };
-  }>(
-    await fetch(`/api/train/videos/${trainVidEnc(videoId)}/frame/${frameI}/label`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action, box: box ?? null }),
-    }),
-  );
-}
+  action: TrainAction,
+  box: { x: number; y: number; w: number; h: number } | null,
+) =>
+  post<{ data: { status: string; boxes: number[][]; next_todo: number | null } }>(
+    `${trainUrl(videoId)}/frame/${frameI}/label`,
+    { action, box },
+  ).then((d) => d.data);
 
-/** Skip unlabeled static frames (motion filter) so Train focuses on movers. */
-export async function postTrainSkipStatic(videoId: string) {
-  return parse<{
-    ok: boolean;
-    data: {
-      video_id: string;
-      n_frames: number;
-      skipped: number;
-      kept_todo: number;
-      already_labeled: number;
-      motion_frames: number;
-      next_todo: number | null;
-    };
-  }>(await fetch(`/api/train/videos/${trainVidEnc(videoId)}/skip-static`, { method: "POST" }));
-}
+/** Skip the unlabelled frames in which nothing moves. */
+export const postTrainSkipStatic = (videoId: string) =>
+  post<{ data: { skipped: number; kept_todo: number; next_todo: number | null } }>(
+    `${trainUrl(videoId)}/skip-static`,
+  ).then((d) => d.data);
 
-export function trainFrameUrl(videoId: string, frameI: number, bust = 0) {
-  return `/api/train/videos/${trainVidEnc(videoId)}/frame/${frameI}?t=${bust}`;
-}
+export const trainFrameUrl = (videoId: string, frameI: number) =>
+  `${trainUrl(videoId)}/frame/${frameI}`;
 
-export async function getTrainStatus() {
-  return parse<{
-    running: boolean;
-    started_at: number | null;
-    log_tail: string[];
-    last: { ok: boolean; code: number; finished_at: number } | null;
-    stats: TrainStats;
-  }>(await fetch("/api/train/status"));
-}
+export const getTrainStatus = () => get<TrainJob>("/api/train/status");
+export const startTrain = () => post<{ data: { stats?: TrainStats } }>("/api/train/start");
 
-export async function startTrain() {
-  return parse<{
-    ok: boolean;
-    data: {
-      running?: boolean;
-      stats?: TrainStats;
-      sync?: { checked: number; written: number; missing_video: number; errors: string[] };
-      log_tail?: string[];
-      last?: unknown;
-    };
-  }>(await fetch("/api/train/start", { method: "POST" }));
-}
+export const getBoardInfo = () =>
+  get<{ exists: boolean; min_captures: number }>("/api/calib/board");
+export const generateBoard = () => post("/api/calib/board/generate");
 
-export async function getBoardInfo() {
-  return parse<{ config: Record<string, unknown>; exists: boolean; path: string | null; min_captures: number }>(
-    await fetch("/api/calib/board"),
-  );
-}
-
-export async function generateBoard() {
-  return parse(await fetch("/api/calib/board/generate", { method: "POST" }));
-}
-
-export async function lensCapture(side: string) {
-  return parse(
-    await fetch(`/api/calib/lens/capture?side=${encodeURIComponent(side)}`, { method: "POST" }),
-  );
-}
-
-export async function lensStatus() {
-  return parse<{
-    captures: Record<string, number>;
-    need: number;
-    summary: string;
-    path: string | null;
-  }>(await fetch("/api/calib/lens/status"));
-}
-
-export async function lensSolve(side: string) {
-  return parse(
-    await fetch(`/api/calib/lens/solve?side=${encodeURIComponent(side)}`, { method: "POST" }),
-  );
-}
-
-export async function lensReset(side?: string) {
-  const q = side ? `?side=${encodeURIComponent(side)}` : "";
-  return parse(await fetch(`/api/calib/lens/reset${q}`, { method: "POST" }));
-}
-
-export type WsHandlers = {
-  onState?: (state: SessionState) => void;
-  onFrames?: (leftB64: string, rightB64: string, ts?: number) => void;
-  onLog?: (entry: LogEntry) => void;
-  onError?: (err: AppErrorBody) => void;
-  onStatus?: (status: "connecting" | "open" | "closed" | "reconnecting") => void;
+export type LensStatus = {
+  captures: Record<"left" | "right", number>;
+  need: number;
+  summary: string;
+  path: string | null;
 };
-
-export function connectWs(handlers: WsHandlers) {
-  let ws: WebSocket | null = null;
-  let closed = false;
-  let attempt = 0;
-  let timer: number | undefined;
-
-  const url = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`;
-
-  const connect = () => {
-    if (closed) return;
-    handlers.onStatus?.(attempt === 0 ? "connecting" : "reconnecting");
-    ws = new WebSocket(url);
-    ws.onopen = () => {
-      attempt = 0;
-      handlers.onStatus?.("open");
-    };
-    ws.onclose = () => {
-      handlers.onStatus?.("closed");
-      if (closed) return;
-      attempt += 1;
-      const delay = Math.min(8000, 400 * 2 ** Math.min(attempt, 4));
-      timer = window.setTimeout(connect, delay);
-    };
-    ws.onmessage = (ev) => {
-      try {
-        const msg = JSON.parse(ev.data);
-        if (msg.type === "state" && msg.state) handlers.onState?.(msg.state);
-        if (msg.type === "frames") {
-          handlers.onFrames?.(msg.left_b64 || "", msg.right_b64 || "", msg.ts);
-        }
-        if (msg.type === "log") handlers.onLog?.(msg as LogEntry);
-        if (msg.type === "logs" && Array.isArray(msg.logs)) {
-          for (const e of msg.logs) handlers.onLog?.(e);
-        }
-        if (msg.type === "error") handlers.onError?.(msg as AppErrorBody);
-      } catch {
-        /* ignore */
-      }
-    };
-  };
-
-  connect();
-
-  return {
-    send(obj: unknown) {
-      if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj));
-    },
-    close() {
-      closed = true;
-      if (timer) window.clearTimeout(timer);
-      ws?.close();
-    },
-  };
-}
+export const lensStatus = () => get<LensStatus>("/api/calib/lens/status");
+export const lensCapture = (side: string) => post(`/api/calib/lens/capture?side=${side}`);
+export const lensSolve = (side: string) =>
+  post<{ data?: { rms?: number } }>(`/api/calib/lens/solve?side=${side}`);
+export const lensReset = () => post("/api/calib/lens/reset");

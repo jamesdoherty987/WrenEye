@@ -1,84 +1,87 @@
-import { useMemo, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { Check, Copy } from "lucide-react";
 import type { LogEntry } from "../types";
+import { Button, Dialog, Segmented, cx } from "./ui";
+
+const COLOR: Record<string, string> = { error: "text-bad", warn: "text-wide", action: "text-pitch" };
+
+const time = (t: number) => new Date(t * 1000).toLocaleTimeString([], { hour12: false });
 
 export function ActivityLog({
-  open,
   logs,
   onClose,
   onClear,
 }: {
-  open: boolean;
   logs: LogEntry[];
   onClose: () => void;
   onClear: () => void;
 }) {
-  const [filter, setFilter] = useState<"all" | "error" | "action" | "warn">("all");
-  const shown = useMemo(() => {
-    if (filter === "all") return logs;
-    return logs.filter((l) => l.level === filter);
-  }, [logs, filter]);
+  const [show, setShow] = useState<"all" | "problems">("all");
+  const [copied, setCopied] = useState(false);
+  const end = useRef<HTMLDivElement>(null);
+  const rows = show === "all" ? logs : logs.filter((l) => l.level === "error" || l.level === "warn");
 
-  if (!open) return null;
+  useEffect(() => {
+    end.current?.scrollIntoView({ block: "end" });
+  }, [rows.length]);
 
   return (
-    <aside className="fixed bottom-0 left-0 right-0 z-40 max-h-[42vh] border-t border-ink-700 bg-ink-950/95 backdrop-blur">
-      <div className="mx-auto flex max-w-[1600px] items-center justify-between gap-3 px-4 py-2">
-        <div className="font-display text-sm font-semibold tracking-wide">Activity</div>
-        <div className="flex items-center gap-2">
-          {(["all", "action", "warn", "error"] as const).map((f) => (
-            <button
-              key={f}
-              className={`chip capitalize ${filter === f ? "border-steel-500 text-steel-400" : ""}`}
-              onClick={() => setFilter(f)}
-            >
-              {f}
-            </button>
-          ))}
-          <button
-            className="btn-ghost min-h-8 text-xs"
-            onClick={() => {
-              const text = shown
-                .map((l) => `${new Date(l.t * 1000).toISOString()} [${l.level}] ${l.message}`)
-                .join("\n");
-              void navigator.clipboard.writeText(text);
+    <Dialog
+      title="Activity"
+      className="max-w-3xl"
+      onClose={onClose}
+      footer={
+        <>
+          <Segmented
+            size="sm"
+            className="mr-auto"
+            label="Which entries"
+            options={[
+              { id: "all", title: "Everything" },
+              { id: "problems", title: "Problems" },
+            ]}
+            value={show}
+            onChange={setShow}
+          />
+          <Button size="sm" look="ghost" off={!logs.length} onClick={onClear}>
+            Clear
+          </Button>
+          <Button
+            size="sm"
+            off={!rows.length}
+            onClick={async () => {
+              await navigator.clipboard.writeText(
+                rows
+                  .map((l) => [time(l.t), l.level, l.message, l.hint, l.detail].filter(Boolean).join(" "))
+                  .join("\n"),
+              );
+              setCopied(true);
+              window.setTimeout(() => setCopied(false), 1500);
             }}
           >
-            Copy
-          </button>
-          <button className="btn-ghost min-h-8 text-xs" onClick={onClear}>
-            Clear
-          </button>
-          <button className="btn-ghost min-h-8 text-xs" onClick={onClose}>
-            Close
-          </button>
-        </div>
-      </div>
-      <div className="mx-auto max-h-[32vh] max-w-[1600px] overflow-auto px-4 pb-3 font-mono text-xs">
-        {shown.length === 0 ? (
-          <div className="py-6 text-mist-500">No log lines yet.</div>
-        ) : (
-          [...shown].reverse().map((l) => (
-            <div key={l.id} className="border-b border-ink-800 py-1.5">
-              <span className="text-mist-500">{new Date(l.t * 1000).toLocaleTimeString()}</span>{" "}
-              <span
-                className={
-                  l.level === "error"
-                    ? "text-coral-bad"
-                    : l.level === "warn"
-                      ? "text-amber-warn"
-                      : l.level === "action"
-                        ? "text-steel-400"
-                        : "text-mist-300"
-                }
-              >
-                [{l.level}]
-              </span>{" "}
-              <span>{l.message}</span>
-              {l.hint ? <div className="pl-4 text-mist-500">{l.hint}</div> : null}
+            {copied ? <Check size={15} /> : <Copy size={15} />}
+            {copied ? "Copied" : "Copy"}
+          </Button>
+        </>
+      }
+    >
+      <ul className="h-[50vh] overflow-y-auto">
+        {rows.map((l) => (
+          <li key={l.id} className="flex gap-4 border-b border-ink-700 py-2 last:border-0">
+            <span className="nums shrink-0 text-[13px] text-paper/50">{time(l.t)}</span>
+            <div className="min-w-0 break-words">
+              <span className={COLOR[l.level] ?? "text-paper/85"}>{l.message}</span>
+              {l.hint ? <div className="text-[13px] text-paper/60">{l.hint}</div> : null}
             </div>
-          ))
-        )}
-      </div>
-    </aside>
+          </li>
+        ))}
+        {rows.length === 0 ? (
+          <li className="py-16 text-center text-paper/55">
+            {show === "problems" ? "No problems so far." : "Nothing has happened yet."}
+          </li>
+        ) : null}
+        <div ref={end} />
+      </ul>
+    </Dialog>
   );
 }

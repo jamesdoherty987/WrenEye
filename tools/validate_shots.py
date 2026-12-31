@@ -89,7 +89,7 @@ def main() -> int:
     if not model_path.is_file():
         model_path = Path("yolov8n.pt")
     print(f"Loading model {model_path}…")
-    model, ball_classes = plane.load_model(str(model_path))
+    model, ball_classes = plane.load_ball_model(str(model_path))
     imgsz = int(args.imgsz or getattr(get_settings(), "quality_imgsz", 800) or 800)
 
     baseline = float(getattr(cfg, "BASELINE_M", 1.0) or 1.0)

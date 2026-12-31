@@ -1,4 +1,4 @@
-export type TabId = "live" | "setup" | "label" | "train" | "calibrate" | "settings";
+export type TabId = "watch" | "setup" | "clips" | "train" | "settings";
 
 export type AppErrorBody = {
   code: string;
@@ -34,6 +34,10 @@ export type CallState = {
   confidence?: number;
   confidence_note?: string;
   ortho_id?: number;
+  /** The known answer for a demo, shown because no ball model is installed. */
+  example: boolean;
+  /** Pictures per second in the clip. */
+  clip_fps: number;
 };
 
 /** Metres: X to the right post, Y up from the crossbar, Z into the field. */
@@ -51,7 +55,7 @@ export type OrthoScene = {
   ball: ([number, number, number, number] | null)[];
   /** [frame, x, y, z], drawn up to the current frame; passes through `cross`. */
   trail: [number, number, number, number][];
-  cross: { x: number; y: number | null; from_image: boolean } | null;
+  cross: { x: number; y: number | null; from_image: boolean; frame: number | null } | null;
   summary: string;
   cams: {
     side: "L" | "R";
@@ -74,6 +78,12 @@ export type SessionState = {
   source_message: string;
   switching: boolean;
   aligned: boolean;
+  /** Posts were marked with the cameras in another order or turned differently. */
+  posts_stale: boolean;
+  /** A trained ball model is installed. */
+  model_ready: boolean;
+  /** 0..1 while a call is being worked out, or null. */
+  decide_progress: number | null;
   fps: number;
   ae_on: boolean;
   detect_armed: boolean;

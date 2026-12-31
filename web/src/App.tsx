@@ -1,298 +1,207 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ApiError, clearLogs, connectWs, getLogs, getState, postAction, setSource } from "./api/client";
+import { Component, useCallback, useEffect, useState, type ReactNode } from "react";
+import { Keyboard, ScrollText } from "lucide-react";
+import { clearLogs } from "./api/client";
 import { ActivityLog } from "./components/ActivityLog";
-import { StatusChips } from "./components/StatusChips";
-import { ToastStack } from "./components/ToastStack";
-import { CalibratePage } from "./pages/Calibrate";
-import { LabelPage } from "./pages/Label";
-import { LivePage } from "./pages/Live";
+import { LogoMark } from "./components/Logo";
+import { Shortcuts } from "./components/Shortcuts";
+import { Toasts } from "./components/Toasts";
+import { Button, Empty, cx } from "./components/ui";
+import { useKeys } from "./lib/keys";
+import { connect, type SocketStatus } from "./lib/socket";
+import { errorToast, useToasts } from "./lib/toast";
+import { ClipsPage } from "./pages/Clips";
 import { SettingsPage } from "./pages/Settings";
 import { SetupPage } from "./pages/Setup";
 import { TrainPage } from "./pages/Train";
-import type { LogEntry, SessionState, TabId, Toast } from "./types";
+import { WatchPage } from "./pages/Watch";
+import type { LogEntry, SessionState, TabId } from "./types";
 
 const TABS: { id: TabId; label: string }[] = [
-  { id: "live", label: "Watch" },
+  { id: "watch", label: "Watch" },
   { id: "setup", label: "Setup" },
-  { id: "label", label: "Clips" },
+  { id: "clips", label: "Clips" },
   { id: "train", label: "Train" },
   { id: "settings", label: "Settings" },
 ];
 
-function b64ToBlobUrl(b64: string) {
-  if (!b64) return "";
-  const bin = atob(b64);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  return URL.createObjectURL(new Blob([bytes], { type: "image/jpeg" }));
-}
+const SETUP_DONE = "wreneye_setup_done";
+const LOG_KEPT = 200;
 
-function revokeLater(url: string) {
-  if (!url.startsWith("blob:")) return;
-  window.setTimeout(() => URL.revokeObjectURL(url), 400);
-}
+const tabInAddress = () => TABS.find((t) => t.id === location.hash.slice(1))?.id;
 
-function setupDoneFlag(): boolean {
-  try {
-    return localStorage.getItem("wreneye_setup_done") === "1";
-  } catch {
-    return false;
-  }
+/** The open tab lives in the address, so refresh and Back work. */
+function useTab() {
+  const [tab, setTab] = useState<TabId>(
+    () => tabInAddress() ?? (localStorage.getItem(SETUP_DONE) ? "watch" : "setup"),
+  );
+  useEffect(() => {
+    const read = () => setTab(tabInAddress() ?? "watch");
+    window.addEventListener("hashchange", read);
+    return () => window.removeEventListener("hashchange", read);
+  }, []);
+  useEffect(() => {
+    document.title = `${TABS.find((t) => t.id === tab)?.label} · WrenEye`;
+  }, [tab]);
+  const go = useCallback((next: TabId) => {
+    location.hash = next;
+  }, []);
+  return [tab, go] as const;
 }
 
 export default function App() {
-  const [tab, setTab] = useState<TabId>(() => (setupDoneFlag() ? "live" : "setup"));
-  const [showAdvancedCalib, setShowAdvancedCalib] = useState(false);
+  const [tab, go] = useTab();
   const [state, setState] = useState<SessionState | null>(null);
-  const [leftSrc, setLeftSrc] = useState("");
-  const [rightSrc, setRightSrc] = useState("");
+  const [status, setStatus] = useState<SocketStatus>("connecting");
   const [logs, setLogs] = useState<LogEntry[]>([]);
-  const [logOpen, setLogOpen] = useState(false);
-  const [wsStatus, setWsStatus] = useState("connecting");
-  const [toasts, setToasts] = useState<Toast[]>([]);
-  const leftRef = useRef("");
-  const rightRef = useRef("");
+  const [open, setOpen] = useState<"log" | "keys" | null>(null);
+  const { show } = useToasts();
 
-  const pushToast = useCallback((t: Omit<Toast, "id">) => {
-    const id = `t${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-    setToasts((prev) => [...prev.slice(-4), { ...t, id }]);
-    window.setTimeout(() => {
-      setToasts((prev) => prev.filter((x) => x.id !== id));
-    }, t.kind === "error" ? 9000 : 4500);
+  useEffect(
+    () =>
+      connect({
+        onState: setState,
+        onStatus: setStatus,
+        onLogs: (entries) =>
+          setLogs((all) => {
+            const seen = new Set(all.map((l) => l.id));
+            return [...all, ...entries.filter((l) => !seen.has(l.id))].slice(-LOG_KEPT);
+          }),
+        onError: (err) => show({ kind: "error", title: err.title, detail: err.detail, hint: err.hint }),
+      }),
+    [show],
+  );
+
+  // A mouse click shouldn't leave a button holding the focus, or the next
+  // Space would press it again instead of playing the clip
+  useEffect(() => {
+    const release = (e: MouseEvent) => {
+      const el = document.activeElement;
+      if (e.detail > 0 && el instanceof HTMLButtonElement) el.blur();
+    };
+    window.addEventListener("click", release);
+    return () => window.removeEventListener("click", release);
   }, []);
 
-  const appendLog = useCallback((entry: LogEntry) => {
-    setLogs((prev) => {
-      if (prev.some((p) => p.id === entry.id)) return prev;
-      return [...prev.slice(-199), entry];
-    });
-  }, []);
-
-  useEffect(() => {
-    void getState().then(setState).catch(() => undefined);
-    void getLogs().then(setLogs).catch(() => undefined);
-
-    const sock = connectWs({
-      onState: setState,
-      onFrames: (l, r) => {
-        if (l) {
-          const next = b64ToBlobUrl(l);
-          if (!next) return;
-          const prev = leftRef.current;
-          leftRef.current = next;
-          setLeftSrc(next);
-          revokeLater(prev);
-        }
-        if (r) {
-          const next = b64ToBlobUrl(r);
-          if (!next) return;
-          const prev = rightRef.current;
-          rightRef.current = next;
-          setRightSrc(next);
-          revokeLater(prev);
-        }
-      },
-      onLog: appendLog,
-      onError: (err) =>
-        pushToast({ kind: "error", title: err.title, detail: err.detail, hint: err.hint }),
-      onStatus: setWsStatus,
-    });
-    return () => {
-      sock.close();
-      if (leftRef.current.startsWith("blob:")) URL.revokeObjectURL(leftRef.current);
-      if (rightRef.current.startsWith("blob:")) URL.revokeObjectURL(rightRef.current);
-    };
-  }, [appendLog, pushToast]);
-
-  // Auto-open first demo once when idle (Watch only — Setup opens cams itself)
-  const autoOpened = useRef(false);
-  useEffect(() => {
-    if (tab === "setup") return;
-    if (autoOpened.current) return;
-    if (!state || state.source_ready || state.switching) return;
-    if (state.mode === "demo" && state.phase === "idle") {
-      autoOpened.current = true;
-      void setSource("demo").catch((e) => {
-        autoOpened.current = false;
-        if (e instanceof ApiError && e.body.code !== "SOURCE_BUSY") {
-          pushToast({ kind: "warn", title: e.body.title, detail: e.body.detail, hint: e.body.hint });
-        }
-      });
-    }
-  }, [state, pushToast, tab]);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-      if (tab !== "live") return;
-      if (e.key === " " || e.key === "Spacebar") return;
-      if (e.repeat) return;
-      const key = e.key.toLowerCase();
-      if (state?.phase === "replay" || state?.phase === "deciding") {
-        if (key === "escape") void postAction("close_call").catch(() => undefined);
-        return;
-      }
-      if (key === "a") {
-        e.preventDefault();
-        if (state?.phase === "align") return;
-        void (async () => {
-          try {
-            if (state?.detect_armed) await postAction("disarm");
-            await postAction("align_start");
-          } catch {
-            /* toast comes from Live if needed */
-          }
-        })();
-        return;
-      }
-      if (key === "d") void postAction(state?.detect_armed ? "disarm" : "arm").catch(() => undefined);
-      if (key === "escape") {
-        if (state?.phase === "align") {
-          void postAction("close_call").catch(() => undefined);
-          return;
-        }
-        void postAction("close_call").catch(() => undefined);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [tab, state?.detect_armed, state?.phase]);
-
-  const page = useMemo(() => {
-    if (showAdvancedCalib) {
-      return (
-        <div className="flex flex-col gap-3">
-          <button
-            type="button"
-            className="btn-ghost self-start text-xs"
-            onClick={() => setShowAdvancedCalib(false)}
-          >
-            ← Back to Settings
-          </button>
-          <CalibratePage state={state} leftSrc={leftSrc} rightSrc={rightSrc} onToast={pushToast} />
-        </div>
-      );
-    }
-    if (tab === "setup") {
-      return (
-        <SetupPage
-          state={state}
-          leftSrc={leftSrc}
-          rightSrc={rightSrc}
-          onToast={pushToast}
-          onFinished={() => setTab("live")}
-        />
-      );
-    }
-    if (tab === "label") return <LabelPage onToast={pushToast} />;
-    if (tab === "train") return <TrainPage onToast={pushToast} />;
-    if (tab === "settings") {
-      return (
-        <div className="flex flex-col gap-3">
-          <div className="panel p-3 text-sm text-mist-400">
-            Everyday setup (cameras, centimetres, posts) lives under <strong className="text-mist-200">Setup</strong>.
-            These options are for fine-tuning.
-          </div>
-          <div className="panel flex flex-wrap items-center justify-between gap-2 p-3">
-            <div>
-              <div className="text-sm font-medium">Optional: sharper lenses</div>
-              <div className="text-xs text-mist-500">
-                Print a board and calibrate each camera — only if you want extra accuracy.
-              </div>
-            </div>
-            <button
-              type="button"
-              className="btn-secondary min-h-9 text-xs"
-              onClick={() => setShowAdvancedCalib(true)}
-            >
-              Lens calibration…
-            </button>
-          </div>
-          <SettingsPage onToast={pushToast} />
-        </div>
-      );
-    }
-    return (
-      <LivePage
-        state={state}
-        leftSrc={leftSrc}
-        rightSrc={rightSrc}
-        onToast={pushToast}
-        onOpenLabel={() => setTab("label")}
-        onOpenSetup={() => setTab("setup")}
-      />
-    );
-  }, [tab, state, leftSrc, rightSrc, pushToast, showAdvancedCalib]);
-
-  const fullBleed = tab === "live" || (tab === "train" && !showAdvancedCalib);
+  useKeys({ "?": () => setOpen("keys") });
 
   return (
     <div className="flex h-full flex-col">
-      <header className="shrink-0 border-b border-ink-700 bg-ink-950">
-        <div className="flex h-11 items-center gap-2 px-3">
-          <div className="font-display text-base font-semibold tracking-tight">
-            Wren<span className="text-steel-400">Eye</span>
-          </div>
-          <nav className="flex items-center">
-            {TABS.map((t) => (
-              <button
-                key={t.id}
-                className={`h-11 border-b-2 px-3 text-sm font-medium transition ${
-                  tab === t.id && !showAdvancedCalib
-                    ? "border-steel-500 text-mist-100"
-                    : "border-transparent text-mist-500 hover:text-mist-100"
-                }`}
-                onClick={() => {
-                  setShowAdvancedCalib(false);
-                  setTab(t.id);
-                }}
-              >
-                {t.label}
-              </button>
-            ))}
-          </nav>
-          <div className="ml-auto flex items-center gap-3">
-            <StatusChips state={state} wsStatus={wsStatus} />
-            <button
-              className="font-mono text-[11px] uppercase tracking-wide text-mist-500 hover:text-mist-100"
-              onClick={() => setLogOpen((o) => !o)}
+      <header className="z-30 flex shrink-0 flex-wrap items-center border-b border-ink-600 bg-ink-900 pl-5 pr-3">
+        <a href="#watch" aria-label="WrenEye" className="mr-8 flex h-14 items-center gap-2.5">
+          <LogoMark />
+          <span className="display text-[15px] tracking-[-0.01em]">WrenEye</span>
+        </a>
+        <nav aria-label="Pages" className="flex max-md:order-last max-md:-ml-3 max-md:w-full max-md:overflow-x-auto">
+          {TABS.map((t) => (
+            <a
+              key={t.id}
+              href={`#${t.id}`}
+              aria-current={tab === t.id ? "page" : undefined}
+              className={cx(
+                "relative flex h-11 items-center px-3.5 font-semibold transition-colors -outline-offset-2 md:h-14",
+                "after:absolute after:inset-x-3.5 after:bottom-0 after:h-[3px]",
+                tab === t.id ? "text-paper after:bg-pitch" : "text-paper/60 hover:text-paper",
+              )}
             >
-              Log
-            </button>
-          </div>
+              {t.label}
+            </a>
+          ))}
+        </nav>
+        <div className="ml-auto flex items-center gap-1">
+          <Status state={state} connected={status === "open"} />
+          <Button look="ghost" icon aria-label="Activity" title="Activity" onClick={() => setOpen("log")}>
+            <ScrollText size={18} />
+          </Button>
+          <Button look="ghost" icon aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)" onClick={() => setOpen("keys")}>
+            <Keyboard size={18} />
+          </Button>
         </div>
       </header>
 
-      {wsStatus !== "open" ? (
-        <div className="shrink-0 border-b border-amber-warn/30 bg-amber-warn/10 px-4 py-1.5 text-center text-xs text-amber-warn">
-          Connecting… Make sure Wreneye is running on this computer.
+      {status === "closed" || (status === "connecting" && state) ? (
+        <div role="alert" className="shrink-0 bg-wide px-5 py-2 text-center font-semibold text-ink-900">
+          Lost the connection to WrenEye. Check that it’s still running on this computer. Trying again…
         </div>
       ) : null}
 
-      <main
-        className={`flex min-h-0 w-full flex-1 flex-col ${
-          fullBleed
-            ? "overflow-hidden"
-            : "mx-auto max-w-[1400px] overflow-y-auto overflow-x-hidden p-3"
-        } ${logOpen ? "pb-[36vh]" : ""}`}
-      >
-        {page}
+      <main className="min-h-0 flex-1 overflow-y-auto">
+        <Crash key={tab}>
+          {tab === "watch" ? <WatchPage state={state} go={go} /> : null}
+          {tab === "setup" ? (
+            <SetupPage
+              state={state}
+              onFinished={() => {
+                localStorage.setItem(SETUP_DONE, "1");
+                go("watch");
+              }}
+            />
+          ) : null}
+          {tab === "clips" ? <ClipsPage go={go} /> : null}
+          {tab === "train" ? <TrainPage /> : null}
+          {tab === "settings" ? <SettingsPage state={state} /> : null}
+        </Crash>
       </main>
 
-      <ToastStack
-        toasts={toasts}
-        onDismiss={(id) => setToasts((t) => t.filter((x) => x.id !== id))}
-        onViewLog={() => setLogOpen(true)}
-      />
-      <ActivityLog
-        open={logOpen}
-        logs={logs}
-        onClose={() => setLogOpen(false)}
-        onClear={() => {
-          void clearLogs();
-          setLogs([]);
-        }}
-      />
+      <Toasts />
+      {open === "keys" ? <Shortcuts onClose={() => setOpen(null)} /> : null}
+      {open === "log" ? (
+        <ActivityLog
+          logs={logs}
+          onClose={() => setOpen(null)}
+          onClear={() => {
+            setLogs([]);
+            void clearLogs().catch((e) => show(errorToast(e)));
+          }}
+        />
+      ) : null}
     </div>
   );
+}
+
+function Status({ state, connected }: { state: SessionState | null; connected: boolean }) {
+  const [text, dot] = !connected
+    ? ["Not connected", "bg-wide"]
+    : !state || state.switching
+      ? ["Opening", "bg-paper/50"]
+      : state.phase === "replay"
+        ? ["Replay", "bg-post"]
+        : state.phase === "deciding"
+          ? ["Checking", "animate-pulse bg-wide"]
+          : state.phase === "align"
+            ? ["Marking posts", "bg-pitch"]
+            : !state.source_ready
+              ? ["Nothing open", "bg-ink-500"]
+              : state.camera_errors.some(Boolean)
+                ? ["Camera problem", "bg-bad"]
+                : state.mode === "demo"
+                  ? ["Demo", "bg-pitch"]
+                  : [state.detect_armed ? "Watching" : "Cameras on", "bg-pitch"];
+  const fps = connected && state?.mode === "local" && state.source_ready && state.fps > 0;
+  return (
+    <div role="status" className="mr-2 hidden items-center gap-2 text-[13px] text-paper/70 sm:flex">
+      <span className={cx("size-2", dot)} aria-hidden />
+      {text}
+      {fps ? <span className="nums text-paper/50">{Math.round(state.fps)} fps</span> : null}
+    </div>
+  );
+}
+
+/** A page that breaks shows this instead of a blank window. */
+class Crash extends Component<{ children: ReactNode }, { error: Error | null }> {
+  state = { error: null as Error | null };
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+  render() {
+    if (!this.state.error) return this.props.children;
+    return (
+      <Empty title="This page stopped working">
+        <p>Your clips and labels are safe on disk.</p>
+        <p className="mt-2 text-[13px] text-paper/50">{this.state.error.message}</p>
+        <Button className="mt-5" look="primary" onClick={() => location.reload()}>
+          Reload
+        </Button>
+      </Empty>
+    );
+  }
 }

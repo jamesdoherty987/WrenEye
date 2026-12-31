@@ -28,7 +28,7 @@ Copy `models/football_yolov8n.pt` onto the machine if you already trained.
 
 ## Web UI (primary)
 
-React operator console — Live / Label / Calibrate / Settings, demo switching, Keep replay, ChArUco lens board.
+React operator console: **Watch** (cameras, demos, calls and replays), **Setup** (a four-step guide), **Clips** (review and label), **Train** (teach it the ball) and **Settings** (including lens calibration). Press **?** in the app for the keyboard shortcuts.
 
 ```bash
 # backend (API + WebSocket on :8787)
@@ -44,23 +44,28 @@ npm run dev
 
 Production: `python -m wreneye.web` also serves the built page, and rebuilds it first when the code in `web/` is newer (needs npm).
 
-**Day-to-day testing:** Live → **Demo** → pick clip → **Play demo** → **Keep replay** or Discard → Next demo.  
+**Day-to-day testing:** Watch → **Demo clips** → pick a shot → **Make the call** → **Save clip** or **Close**.
+Without a ball model in `models/`, a demo shows its known answer and says so.
+
+Only the app's own page can use the API: requests from other websites are refused. On the default address it also refuses any host name but this computer's.
 
 ### Using the cameras
 
 1. Plug both cameras into the laptop, each into its **own USB port**. Two on one hub can stall, as they share its speed.
 2. `python -m wreneye.web`, then open http://127.0.0.1:8787. The first time on a Mac, click **Allow** when it asks to use the camera.
-3. **Setup** walks through it: turn on the cameras, check left and right (**Swap** if they're the wrong way round), rotate, measure, mark the posts.
-4. **Live → My cameras → Start watching.** Movement starts a recording; when it's over the clip is checked and a replay opens if there was a shot (checking took about 7–11 s on an M2 Mac at 50 fps).
+3. **Setup** walks through it: turn on the cameras, check left and right (**Swap left and right** if they're the wrong way round), turn the pictures, measure, mark the posts.
+4. **Watch → My cameras → Start watching.** Movement starts a recording; when it's over the clip is checked and a replay opens if there was a shot (checking took about 7–11 s on an M2 Mac at 50 fps).
 5. Close the replay and it carries on. It keeps watching while a clip is checked or replayed, and holds up to two more.
 
 **Frame rate:** the number at the top right is what the cameras are really delivering. The web app asks for up to 60 (`record_fps` in `wreneye.toml`, 10–120). If it stays well below that, give each camera its own USB port and add light: in the dark a camera slows down to expose for longer. Plug the laptop into its charger, as many slow down on battery.
 
-Mark the posts again whenever a camera moves, is swapped or is rotated. Left and right are as seen standing behind the goal, facing the pitch.
+Mark the posts again whenever a camera moves, is swapped or is rotated (the app warns you about the last two). Each demo keeps its own marks in `exports/stereo/demo_planes/`, so practising never touches the real ones. Left and right are as seen standing behind the goal, facing the pitch.
 The laptop's own camera and phones are skipped when picking; on a Mac each camera is remembered by the USB port it's in.
 
-**Replay drawing:** every Call replay (Qt and web) shows a to-scale plan, elevation and end view beside the video. The **Drawing** button (key **V**) hides it. Faint red shows the cameras: position, line of sight (dotted) and field of view (shaded).
-Ball radius 11 cm; post radius 1.5 cm, or 7.5 cm with `--gaa-goal` (also accepted by `python -m wreneye.web`).
+**Replay drawing:** every Call replay (Qt and web) shows a to-scale plan, elevation and end view beside the video. Key **V** hides it. Faint red shows the cameras: position, line of sight (dotted) and field of view (shaded).
+Ball radius is half `ball_diameter_m` (11 cm); post radius 1.5 cm, or 7.5 cm with `--gaa-goal` (also accepted by `python -m wreneye.web`).
+
+**Point, post or wide:** a point needs the whole ball inside the posts. Wide needs the whole ball past the *outer* face of the post. Anything between is off the post.
 
 The Qt shell (`python wreneye.py`) remains available as a fallback.
 
@@ -139,11 +144,21 @@ Calls auto-save under `exports/stereo/events/`. Keep a replay with **K** → `ex
 |--------|---------|
 | `wreneye/` | Product code — live app, event pipeline, stereo, web API |
 | `web/` | React UI (Vite + TypeScript + Tailwind) |
+| `tests/` | Automated tests |
 | `tools/` | Technique tests & offline utilities |
 | `training/` | Model training |
 | `dataset/` | Images / videos / YOLO export |
 | `models/` | Weights |
 | `exports/` | Plane JSON, event clips, recordings, labels, ChArUco board |
+
+## Tests
+
+```bash
+pip install -r requirements-dev.txt
+python -m pytest tests
+```
+
+`tests/test_decide.py` checks the Call against made-up shots with known answers; `tests/test_web.py` covers the web app, in temporary folders.
 
 ## Tools (optional)
 

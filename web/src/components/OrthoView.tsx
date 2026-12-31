@@ -1,34 +1,34 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import { getOrthoScene } from "../api/client";
 import type { OrthoScene } from "../types";
 
 type View = "front" | "end" | "plan";
+type Now = OrthoScene["ball"][number];
 type Rect = { x: number; y: number; w: number; h: number };
 type Sheet = {
   w: number;
   h: number;
   /** One screen pixel, in metres. */
   px: number;
-  summary: [number, number];
+  /** Free corner beside the plan, when there is one. */
+  corner: [number, number] | null;
   rects: Record<View, Rect>;
   pt: (view: View, x: number, y: number, z: number) => [number, number];
 };
 
 const VIEWS: { id: View; title: string }[] = [
-  { id: "front", title: "ELEVATION" },
-  { id: "end", title: "END VIEW" },
-  { id: "plan", title: "PLAN" },
+  { id: "front", title: "Front" },
+  { id: "end", title: "Side" },
+  { id: "plan", title: "From above" },
 ];
 
 const C = {
-  frame: "#2a2e38",
-  net: "#3a3f4c",
-  post: "#e8eaef",
-  ground: "#3f7a55",
-  muted: "#8a92a3",
+  frame: "#2c312c",
+  net: "#3a413a",
+  post: "#edf0ea",
+  ground: "#2a9a55",
+  muted: "#969c94",
   ball: "#f2c14e",
-  cross: "#5fd68a",
-  cam: "#ff5a5f",
+  cam: "#f0736a",
 };
 
 const GAP = 26;
@@ -56,7 +56,7 @@ function layout(s: OrthoScene, width: number, height: number): Sheet {
     w: wide ? 2 * w + d + 2 * gap : w + d + gap,
     h: wide ? h + gap : h + d + 2 * gap,
     px,
-    summary: wide ? [rects.plan.x, gap + d + 8 * px] : [rects.end.x, rects.plan.y],
+    corner: wide ? null : [rects.end.x, rects.plan.y],
     rects,
     pt: (view, x, y, z) => {
       const r = rects[view];
@@ -71,7 +71,7 @@ const path = (pts: [number, number][]) =>
   pts.map(([x, y], i) => `${i ? "L" : "M"}${x.toFixed(4)} ${y.toFixed(4)}`).join("");
 
 /** Goal, net, ground and call ring. Never re-renders during playback. */
-const Goal = memo(function Goal({ s, sheet }: { s: OrthoScene; sheet: Sheet }) {
+const Goal = memo(function Goal({ s, sheet, color }: { s: OrthoScene; sheet: Sheet; color: string }) {
   const { pt, rects, px } = sheet;
   const { half, post_r: r, net, ground_y: gnd, post_top: top, bounds: b, cross } = s;
   const postX = half + r; // posts' inner faces sit at ±half
@@ -205,7 +205,7 @@ const Goal = memo(function Goal({ s, sheet }: { s: OrthoScene; sheet: Sheet }) {
                   cx={cx}
                   cy={cy}
                   r={s.ball_r}
-                  stroke={C.cross}
+                  stroke={color}
                   strokeWidth={2}
                   strokeDasharray={cross.from_image ? "2 3" : undefined}
                   {...hair}
@@ -218,89 +218,70 @@ const Goal = memo(function Goal({ s, sheet }: { s: OrthoScene; sheet: Sheet }) {
   );
 });
 
-/** Word-wrap for SVG text, which can't wrap itself. */
-function wrap(text: string, max: number): string[] {
-  const lines: string[] = [];
-  for (const word of text.split(" ")) {
-    const last = lines[lines.length - 1];
-    if (last !== undefined && last.length + word.length < max) lines[lines.length - 1] = `${last} ${word}`;
-    else lines.push(word);
-  }
-  return lines;
+const cm = (m: number) => `${Math.round(Math.abs(m) * 100)} cm`;
+
+/** Where the ball is now, in the corner that three stacked views leave empty. */
+function Readout({ sheet, now }: { sheet: Sheet; now: Now }) {
+  if (!sheet.corner) return null;
+  const { px } = sheet;
+  const [x, y] = sheet.corner;
+  const rows: [string, string][] = now
+    ? [
+        [Math.abs(now[0]) < 0.005 ? "0 cm" : `${cm(now[0])} ${now[0] < 0 ? "left" : "right"}`, "of the middle"],
+        [cm(now[1]), now[1] >= 0 ? "above the bar" : "below the bar"],
+        [cm(now[2]), now[2] >= 0 ? "in front of the line" : "past the line"],
+      ]
+    : [];
+  return (
+    <g>
+      <circle cx={x + 4 * px} cy={y + 8 * px} r={4 * px} fill={C.ball} fillOpacity={now?.[3] ? 1 : 0.35} />
+      <text x={x + 16 * px} y={y + 12 * px} fontSize={12 * px} fill={C.muted}>
+        {!now ? "No ball in this picture" : now[3] ? "Ball now" : "Ball now, estimated"}
+      </text>
+      {rows.map(([value, what], i) => (
+        <g key={what.split(" ")[0] + i} transform={`translate(${x} ${y + (34 + 36 * i) * px})`}>
+          <text fontSize={16 * px} fontWeight={600} fill={C.post} style={{ fontVariantNumeric: "tabular-nums" }}>
+            {value}
+          </text>
+          <text y={15 * px} fontSize={12 * px} fill={C.muted}>
+            {what}
+          </text>
+        </g>
+      ))}
+    </g>
+  );
 }
 
-const Summary = memo(function Summary({
-  s,
-  x,
-  y,
-  size: maxSize,
-  room,
+/** Plan, elevation and end view of the replay, synced to `frame`. */
+export function OrthoPanel({
+  scene,
+  frame,
+  color,
 }: {
-  s: OrthoScene;
-  x: number;
-  y: number;
-  size: number;
-  /** Height left below `y`; text shrinks to fit it. */
-  room: number;
+  scene: OrthoScene;
+  frame: number;
+  /** Of the ring where the ball crossed the line. */
+  color: string;
 }) {
-  const cm = (m: number) => +(m * 100).toFixed(1);
-  const rows = [
-    ...wrap(s.summary, 17).map((text) => ({ text, k: 1.4, color: s.cross ? C.cross : C.post })),
-    ...(s.cross
-      ? [{ text: s.cross.from_image ? "Ring: crossing seen in video" : "Ring: where it crossed", k: 1, color: C.cross }]
-      : []),
-    { text: `Ball r ${cm(s.ball_r)} cm · Post r ${cm(s.post_r)} cm`, k: 1, color: C.muted },
-    ...(s.cams.length
-      ? [s.cams_at, ...s.cams.map((c) => `${c.side}  tilt ${c.tilt}° · roll ${c.roll}°`)].map(
-          (text) => ({ text, k: 0.9, color: C.muted }),
-        )
-      : []),
-  ];
-  const size = Math.min(maxSize, room / rows.reduce((sum, r) => sum + r.k * 1.3, 0.4));
-  let at = y;
-  return (
-    <>
-      {rows.map(({ text, k, color }) => {
-        at += size * k * 1.3;
-        return (
-          <text key={text} x={x} y={at} fontSize={size * k} fontWeight={k > 1 ? 600 : 400} fill={color}>
-            {text}
-          </text>
-        );
-      })}
-    </>
-  );
-});
-
-/** Plan / elevation / end view of the replay, synced to `frame`. */
-export function OrthoPanel({ frame }: { frame: number }) {
-  const [scene, setScene] = useState<OrthoScene | null>(null);
   const [size, setSize] = useState<[number, number] | null>(null);
   const host = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    let live = true;
-    void getOrthoScene()
-      .then((s) => live && setScene(s))
-      .catch(() => undefined);
     const ro = new ResizeObserver(([e]) => setSize([e.contentRect.width, e.contentRect.height]));
     if (host.current) ro.observe(host.current);
-    return () => {
-      live = false;
-      ro.disconnect();
-    };
+    return () => ro.disconnect();
   }, []);
 
-  const sheet = useMemo(() => (scene && size ? layout(scene, ...size) : null), [scene, size]);
+  const sheet = useMemo(() => (size ? layout(scene, ...size) : null), [scene, size]);
 
   return (
-    <div ref={host} className="m-3 min-h-0 min-w-0 flex-1 overflow-hidden">
-      {scene && sheet ? <Drawing s={scene} sheet={sheet} frame={frame} /> : null}
+    <div ref={host} className="h-full min-h-0 min-w-0 overflow-hidden">
+      {sheet ? <Drawing s={scene} sheet={sheet} frame={frame} color={color} /> : null}
     </div>
   );
 }
 
-function Drawing({ s, sheet, frame }: { s: OrthoScene; sheet: Sheet; frame: number }) {
+function Drawing({ s, sheet, frame, color }: { s: OrthoScene; sheet: Sheet; frame: number; color: string }) {
   const now = s.ball[Math.min(frame, s.ball.length - 1)] ?? null;
   const trail = s.trail.filter((p) => p[0] <= frame);
   return (
@@ -310,7 +291,7 @@ function Drawing({ s, sheet, frame }: { s: OrthoScene; sheet: Sheet; frame: numb
       role="img"
       aria-label={`Plan, elevation and end view of the shot. ${s.summary}`}
     >
-      <Goal s={s} sheet={sheet} />
+      <Goal s={s} sheet={sheet} color={color} />
       {VIEWS.map(({ id }) => {
         const at = now ? sheet.pt(id, now[0], now[1], now[2]) : null;
         return (
@@ -334,13 +315,7 @@ function Drawing({ s, sheet, frame }: { s: OrthoScene; sheet: Sheet; frame: numb
           </g>
         );
       })}
-      <Summary
-        s={s}
-        x={sheet.summary[0]}
-        y={sheet.summary[1]}
-        size={13 * sheet.px}
-        room={sheet.h - sheet.summary[1]}
-      />
+      <Readout sheet={sheet} now={now} />
     </svg>
   );
 }
