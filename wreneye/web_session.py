@@ -33,6 +33,7 @@ from wreneye.lens_calib import load_lens_calib, undistort_pair
 from wreneye.local_cams import CameraPair, Clip, find_cameras
 from wreneye.motion_finder import MotionFinder
 from wreneye.ortho_view import build_scene
+from wreneye.referee import RefereeFeed
 from wreneye.settings import AppSettings, apply_settings, get_settings, resolve_goal_rig
 from wreneye import ui as ui_helpers
 from wreneye.app_common import should_open_instant_replay
@@ -293,6 +294,8 @@ class WebSession:
         self._model_mtime = 0.0
         self._model_lock = threading.Lock()
 
+        self.referee = RefereeFeed()
+
         self._start_loop()
 
     # —— public state ——
@@ -360,6 +363,7 @@ class WebSession:
                 },
                 "board_detect": self._board_detect,
                 "has_frames": self._frame_l is not None and self._frame_r is not None,
+                "referee": self.referee.summary(),
             }
 
     def _align_step(self):
@@ -410,7 +414,18 @@ class WebSession:
             except Exception:  # noqa: BLE001
                 pass
 
+    def _referee_status(self) -> str:
+        cams = self._cams
+        if self.phase == "deciding":
+            return "checking"
+        if cams is None or not cams.armed:
+            return "paused"
+        if cams.problem:
+            return "problem"
+        return "checking" if self._checking else "watching"
+
     def _push_state(self) -> None:
+        self.referee.set_status(self._referee_status())
         self._broadcast({"type": "state", "state": self.snapshot()})
 
     def get_jpegs(self) -> tuple[bytes, bytes]:
@@ -585,6 +600,7 @@ class WebSession:
     def shutdown(self) -> None:
         self._stop.set()
         self._replay_stop.set()
+        self.referee.stop(remember=False)
         self._stop_captures()
         if self._thread and self._thread.is_alive():
             self._thread.join(timeout=2.0)
@@ -888,6 +904,8 @@ class WebSession:
         if result is None or not should_open_instant_replay(result):
             LOG.info("No shot in that clip, still watching")
             return
+        # Before the replay opens, which may have to wait for an earlier one to be closed
+        self.referee.publish(result.call.value, confidence=result.confidence)
         # Write the video while the replay opens; it keeps its own list of pictures
         threading.Thread(
             target=self._save_event, args=(replace(result), clip.fps),
@@ -1061,6 +1079,7 @@ class WebSession:
             result.clip_fps = result.clip_fps or clip_fps
 
         detail = ui_helpers.explain_call(result.banner).meaning
+        self.referee.publish(result.call.value, confidence=result.confidence, practice=True)
         if not example:  # a call nobody made doesn't belong among the events
             threading.Thread(
                 target=self._save_event, args=(replace(result), result.clip_fps),
