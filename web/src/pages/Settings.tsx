@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { getSettings, putSettings } from "../api/client";
 import { LensCalibration } from "../components/LensCalibration";
+import { RefereeWatch } from "../components/RefereeWatch";
 import { Button, Segmented, cx } from "../components/ui";
 import { errorToast, useRun, useToasts } from "../lib/toast";
 import type { SessionState } from "../types";
@@ -180,6 +181,7 @@ export function SettingsPage({ state }: { state: SessionState | null }) {
         </div>
       ) : null}
 
+      <RefereeWatch devices={state?.referee.devices ?? 0} />
       <LensCalibration state={state} />
     </div>
   );

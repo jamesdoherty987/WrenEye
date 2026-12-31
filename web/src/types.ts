@@ -101,6 +101,8 @@ export type SessionState = {
   call: CallState;
   board_detect: boolean;
   has_frames: boolean;
+  /** Calls on a watch or phone: switched on, and how many devices show them. */
+  referee: { on: boolean; devices: number };
 };
 
 export type LogEntry = {

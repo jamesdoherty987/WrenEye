@@ -1,5 +1,5 @@
 import { Component, useCallback, useEffect, useState, type ReactNode } from "react";
-import { Keyboard, ScrollText } from "lucide-react";
+import { Keyboard, ScrollText, Watch } from "lucide-react";
 import { clearLogs } from "./api/client";
 import { ActivityLog } from "./components/ActivityLog";
 import { LogoMark } from "./components/Logo";
@@ -186,6 +186,19 @@ function Status({ state, connected }: { state: SessionState | null; connected: b
       <span className={cx("size-2", dot)} aria-hidden />
       {text}
       {fps ? <span className="nums text-paper/50">{Math.round(state.fps)} fps</span> : null}
+      {connected && state?.referee.on ? (
+        <a
+          href="#settings"
+          title={state.referee.devices ? "Calls are showing on the referee’s watch" : "The referee’s watch is on, but nothing is connected"}
+          className={cx("ml-2 flex items-center gap-1 hover:text-paper", !state.referee.devices && "text-wide")}
+        >
+          <Watch size={16} aria-hidden />
+          <span className="nums">
+            {state.referee.devices}
+            <span className="sr-only"> connected to the referee’s watch</span>
+          </span>
+        </a>
+      ) : null}
     </div>
   );
 }
