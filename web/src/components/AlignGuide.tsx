@@ -222,8 +222,8 @@ export function CamPair({
 export function StalePosts() {
   return (
     <Notice tone="warn">
-      The cameras were swapped or turned since the posts were marked. Mark them again before trusting a
-      call.
+      The cameras were swapped or turned, or a lens was measured, since the posts were marked. Mark them again
+      before trusting a call.
     </Notice>
   );
 }

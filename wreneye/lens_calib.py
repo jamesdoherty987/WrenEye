@@ -143,9 +143,27 @@ class LensStore:
 
 
 _STORE: LensStore | None = None
+_CLIP_LENSES: LensStore | None = None
+
+
+def use_clip_lenses(store: LensStore | None) -> None:
+    """
+    The lenses of the clip now open, in place of the saved ones. A made clip was
+    not filmed by these cameras, so their measured lenses would only bend it.
+    None goes back to the saved ones.
+    """
+    global _CLIP_LENSES
+    _CLIP_LENSES = store
 
 
 def load_lens_calib(path: Path | str | None = None, *, reload: bool = False) -> LensStore:
+    """The lenses to use now: the open clip's, or the saved ones (empty → datasheet)."""
+    if _CLIP_LENSES is not None and path is None and not reload:
+        return _CLIP_LENSES
+    return load_saved_lenses(path, reload=reload)
+
+
+def load_saved_lenses(path: Path | str | None = None, *, reload: bool = False) -> LensStore:
     """Load calib once (cached). Missing file → empty store (datasheet fallback)."""
     global _STORE
     if _STORE is not None and not reload and path is None:

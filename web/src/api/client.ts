@@ -196,16 +196,36 @@ export const getBoardInfo = () =>
   get<{ exists: boolean; min_captures: number }>("/api/calib/board");
 export const generateBoard = () => post("/api/calib/board/generate");
 
+export type Side = "left" | "right";
 export type LensStatus = {
-  captures: Record<"left" | "right", number>;
+  captures: Record<Side, number>;
   need: number;
+  /** Taking pictures by itself, and how many a side it stops at. */
+  auto: boolean;
+  auto_target: number;
+  /** Parts of the picture (across, down) the board has been in, row by row. */
+  areas: [number, number];
+  covered: Record<Side, boolean[]>;
+  note: Record<Side, "" | "search" | "hold" | "move" | "taken" | "done">;
   summary: string;
   path: string | null;
+  /** On the practice clips: nothing measured there is saved. */
+  practice: boolean;
+  can_practise: boolean;
+};
+export type LensResult = {
+  rms: number;
+  focal: number;
+  practice: boolean;
+  true_focal?: number;
+  off_px?: number;
+  mark_posts_again?: boolean;
 };
 export const lensStatus = () => get<LensStatus>("/api/calib/lens/status");
-export const lensCapture = (side: string) => post(`/api/calib/lens/capture?side=${side}`);
-export const lensSolve = (side: string) =>
-  post<{ data?: { rms?: number } }>(`/api/calib/lens/solve?side=${side}`);
+export const lensCapture = (side: Side) => post(`/api/calib/lens/capture?side=${side}`);
+export const lensAuto = (on: boolean) => post(`/api/calib/lens/auto?on=${on}`);
+export const lensPractice = (on: boolean) => post(`/api/calib/practice?on=${on}`);
+export const lensSolve = (side: Side) => post<{ data?: LensResult }>(`/api/calib/lens/solve?side=${side}`);
 export const lensReset = () => post("/api/calib/lens/reset");
 
 export const getTests = () => get<{ shots: TestShot[]; runs: TestRun[]; runner: TestRunner }>("/api/tests");

@@ -7,7 +7,9 @@ tested) without Blender. Coordinates: x right, y up the field, z height, metres.
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import numpy as np
 
@@ -77,6 +79,8 @@ class Shot:
     flicker: float = 0.0    # floodlight flicker, fraction
     no_ball: bool = False
     limit: str = ""         # why the rig can't be expected to call it
+    drag: float = 0.0       # 1/m: air slows the ball by drag × speed²
+    curve: float = 0.0      # m/s² to the right all the way, from spin or wind
 
 
 # The four clips in the demo list
@@ -146,6 +150,10 @@ def _tests() -> dict[str, Shot]:
     for look, L in LOOKS.items():
         out[f"light_{look}_point"] = S(f"Point: {L.title.lower()}", -1.2, 4.7, 5.0, 33, 17, look, "Same shot, every light", "2 m inside the left post")
         out[f"light_{look}_post"] = S(f"Over the post: {L.title.lower()}", 3.34, _OVER + 0.6, -5.0, 32, 16, look, "Same shot, every light", "over the top of the right post")
+    # Picked at random before anyone saw how the code does on them, to keep the score honest
+    for u in json.loads(Path(__file__).with_name("unseen_shots.json").read_text()):
+        n = int(u.pop("id").split("_")[1])
+        out[f"unseen_{n:02d}"] = S(f"Unseen {n}", **u, group="Unseen", about="picked at random, with drag and swerve")
     return out
 
 
@@ -177,16 +185,41 @@ class Flight:
         return "wide" if x - BALL_R >= HALF + 2 * POST_R else "post"
 
 
+def _air(shot: Shot, v: np.ndarray) -> np.ndarray:
+    """What the air does to the ball's speed, m/s²."""
+    return np.array([shot.curve, 0.0, 0.0]) - shot.drag * float(np.linalg.norm(v)) * v
+
+
+def _aim(shot: Shot, v: np.ndarray, aim_t: float) -> tuple[np.ndarray, float]:
+    """Correct the kick for the air, so the ball still crosses where it was aimed."""
+    dt, goal = 1 / 480, np.array([shot.x, shot.height + LENS_H])
+    for _ in range(40):
+        p, u, t = np.array([shot.from_x, shot.from_y, BALL_R]), v.copy(), 0.0
+        while p[1] > 0 and t < 8:
+            u = u + (_air(shot, u) - (0.0, 0.0, G)) * dt
+            p, t = p + u * dt, t + dt
+        miss, aim_t = goal - p[[0, 2]], t
+        v[[0, 2]] += 0.8 * miss / t
+        if np.abs(miss).max() < 0.01:
+            break
+    return v, aim_t
+
+
 def fly(shot: Shot, seconds: float = 8.0) -> Flight:
     aim_t = shot.from_y / shot.speed
     z_aim = shot.height + LENS_H
     v = np.array([(shot.x - shot.from_x) / aim_t, -shot.speed, (z_aim - BALL_R + 0.5 * G * aim_t**2) / aim_t])
+    in_air = bool(shot.drag or shot.curve)
+    if in_air:
+        v, aim_t = _aim(shot, v, aim_t)
     p = np.array([shot.from_x, shot.from_y, BALL_R])
     dt = 1 / 960
     pts, hits = [p.copy()], []
     cross_t = cross = None
     for i in range(1, int(seconds / dt)):
         v[2] -= G * dt
+        if in_air and not hits:
+            v = v + _air(shot, v) * dt
         q = p + v * dt
         for s in (-1, 1):                               # uprights
             d = q[:2] - (s * POST_X, 0.0)

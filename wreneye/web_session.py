@@ -7,6 +7,7 @@ always go through stop() → open(). Broadcasts JPEG frames + state over WS.
 
 from __future__ import annotations
 
+import json
 import queue
 import threading
 import time
@@ -20,7 +21,8 @@ import numpy as np
 
 from wreneye import cam_orient
 from wreneye import stereo_plane_calib as plane
-from wreneye.demo_clip import DemoClip, get_demo, list_demos
+from wreneye.charuco_board import save_side_to_store
+from wreneye.demo_clip import LENS_PRACTICE, DemoClip, get_demo, list_demos
 from wreneye.event_pipeline import (
     TUNED_FPS,
     EventCall,
@@ -29,7 +31,10 @@ from wreneye.event_pipeline import (
     save_kept_recording,
 )
 from wreneye.fsio import write_json_atomic
-from wreneye.lens_calib import load_lens_calib, undistort_pair
+from wreneye.lens_calib import (
+    CamIntrinsics, LensStore, load_lens_calib, load_saved_lenses, undistort_pair, use_clip_lenses,
+)
+from wreneye.lens_capture import LensPictures, lens_difference
 from wreneye.local_cams import CameraPair, Clip, find_cameras
 from wreneye.motion_finder import MotionFinder
 from wreneye.ortho_view import build_scene
@@ -266,6 +271,9 @@ class WebSession:
 
         self._board_detect = False
         self._charuco_cfg = None
+        self.lens_pictures = LensPictures()
+        self._lens_turn = 0
+        self._before_practice: tuple[str, str | None, tuple | None] | None = None
         self._decide_thread: threading.Thread | None = None
         self._decide_lock = threading.Lock()  # one clip through the ball model at a time
         self._decide_progress: float | None = None
@@ -434,6 +442,11 @@ class WebSession:
             self._push_state()
             LOG.action(f"Switching source → {mode}" + (f" / {demo}" if demo else ""))
             self._stop_captures()
+            if self.practising_lens or demo == LENS_PRACTICE:
+                self.lens_pictures.clear()  # pictures from different lenses don't mix
+            self.lens_pictures.auto = False
+            if mode == "local":
+                use_clip_lenses(None)
             with self._lock:
                 self.mode = mode
                 self.demo_name = demo
@@ -527,6 +540,8 @@ class WebSession:
             raise demo_missing(demo.name)
         # Prefer clip meta orient when present
         meta = demo.path / "meta.json"
+        # The indoor clips came from this rig's cameras; made ones have lenses of their own
+        use_clip_lenses(LensStore() if demo.gaa_goal or demo.name == LENS_PRACTICE else None)
         orient = cam_orient.orient_from_clip_meta(meta)
         if orient is not None:
             self._orient = orient
@@ -668,6 +683,10 @@ class WebSession:
         fl, fr = undistort_pair(fl, fr)
         if fl is raw[0] or fr is raw[1]:
             raw = (raw[0].copy(), raw[1].copy())  # overlays below draw in place
+        if self.lens_pictures.auto:
+            self._lens_turn ^= 1  # one side a tick: finding the board takes a while
+            if not missing[self._lens_turn]:
+                self.lens_pictures.watch(("left", "right")[self._lens_turn], raw[self._lens_turn])
 
         # Optional ChArUco overlay
         if self._board_detect:
@@ -814,6 +833,8 @@ class WebSession:
             raise ValueError("Turn on the cameras or open a demo first")
         if self.phase == "deciding":
             return self.snapshot()
+        if self.practising_lens:
+            raise ValueError("These are the lens practice clips. Open a demo or the cameras first")
         if self.mode == "demo":
             return self._start_demo_decide()
         if not self.aligned and self.plane_snap is None:
@@ -1852,6 +1873,9 @@ class WebSession:
 
     def _load_plane(self) -> None:
         """Posts marked here, else the ones that came with the demo, else the cameras'."""
+        if self.practising_lens:
+            self.plane_snap, self.aligned = None, False
+            return
         data = plane.load_plane(self._plane_file())
         demo = get_demo(self.demo_name) if self.mode == "demo" and self.demo_name else None
         if not data and demo is not None:
@@ -1865,12 +1889,12 @@ class WebSession:
         return {"left": self._orient.left.to_dict(), "right": self._orient.right.to_dict()}
 
     def _posts_stale(self) -> bool:
-        """The cameras were rotated, swapped or changed since the posts were marked."""
+        """The cameras were rotated, swapped or changed, or a lens measured, since the posts were marked."""
         data = self.plane_snap
         if not data or self.mode == "demo":
             return False
         marked = data.get("orient")
-        return bool(data.get("stale")) or (marked is not None and marked != self._orient_key())
+        return bool(data.get("stale") or data.get("lens_changed")) or (marked is not None and marked != self._orient_key())
 
     def _check_marks_fit(self, specs: tuple) -> None:
         """Remember on disk whether the saved posts were marked with these cameras."""
@@ -1898,6 +1922,52 @@ class WebSession:
         LOG.action(f"Board detect {'on' if on else 'off'}")
         self._push_state()
         return self.snapshot()
+
+    # —— lens calibration ——
+    @property
+    def practising_lens(self) -> bool:
+        return self.mode == "demo" and self.demo_name == LENS_PRACTICE
+
+    def practise_lens(self, on: bool) -> dict[str, Any]:
+        """Open the clips of a made board, or go back to what was open before."""
+        if on and not self.practising_lens:
+            cams = self._cams.specs if self._cams is not None else None
+            before = (self.mode, self.demo_name, cams) if self.source_ready else None
+            self.set_source("demo", LENS_PRACTICE)
+            self._before_practice = before
+        elif not on and self.practising_lens:
+            before, self._before_practice = self._before_practice, None
+            if before is not None:
+                return self.set_source(*before)
+            self._stop_captures()
+            self.lens_pictures.clear()
+            use_clip_lenses(None)
+            with self._lock:
+                self.demo_name, self.phase, self.source_ready = None, "idle", False
+                self.source_message = "Pick a source to begin"
+            self._load_plane()
+            self._push_state()
+        return self.snapshot()
+
+    def use_measured_lens(self, lens: CamIntrinsics) -> dict[str, Any]:
+        """Start using a lens just measured. On the practice clips, only until they are closed."""
+        if self.practising_lens:
+            store = replace(load_lens_calib(), _maps={})
+            setattr(store, lens.side, lens)
+            use_clip_lenses(store)
+            truth = json.loads((get_demo(LENS_PRACTICE).path / "truth.json").read_text(encoding="utf-8"))
+            true = CamIntrinsics.from_dict(truth | truth[lens.side])
+            return {"practice": True, "true_focal": float(true.camera_matrix[0, 0]), "off_px": lens_difference(lens, true)}
+        path = save_side_to_store(lens)
+        # The marks were made on a picture this lens now straightens differently
+        data = plane.load_plane()
+        if data:
+            data["lens_changed"] = True
+            write_json_atomic(plane.PLANE_PATH, data)
+        if self.mode == "local":
+            self._load_plane()
+        self._push_state()
+        return {"practice": False, "path": str(path), "mark_posts_again": bool(data)}
 
     def capture_for_lens(self, side: str) -> np.ndarray:
         """Camera picture before lens straightening and without overlays."""

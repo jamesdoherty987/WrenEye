@@ -8,6 +8,8 @@ Generate a printable board, detect it in frames, and feed poses into lens calib.
 from __future__ import annotations
 
 import json
+import struct
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -28,6 +30,7 @@ from wreneye.lens_calib import (
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 BOARD_DIR = PROJECT_ROOT / "exports" / "stereo" / "charuco"
+BOARD_VERSION = 2  # 1 had its title over the top row of markers
 DEFAULT_DICT_NAME = "DICT_4X4_50"
 DEFAULT_MARKER_M = 0.018  # marker side inside each white square
 
@@ -81,6 +84,7 @@ class BoardConfig:
             "square_m": self.square_m,
             "marker_m": self.marker_m,
             "dict_name": self.dict_name,
+            "version": BOARD_VERSION,
             "square_cols": self.cols + 1,
             "square_rows": self.rows + 1,
             "note": "ChArUco: checkerboard + ArUco markers for unique orientation.",
@@ -108,34 +112,45 @@ class DetectResult:
         }
 
 
+A4_M = (0.297, 0.210)
+
+
 def generate_board_image(
     cfg: BoardConfig | None = None,
     *,
-    px_per_square: int = 120,
+    px_per_square: int = 240,
 ) -> np.ndarray:
-    """Return a printable BGR image of the ChArUco board."""
+    """
+    The board as a BGR picture of a landscape A4 page (bigger if the squares need
+    it). The title sits in the margin, clear of the squares and their markers.
+    """
     cfg = cfg or BoardConfig()
     board, _dictionary, sq_cols, sq_rows = _board(
         cfg.cols, cfg.rows, cfg.square_m, cfg.marker_m, cfg.dict_name,
     )
-    w = int(sq_cols * px_per_square)
-    h = int(sq_rows * px_per_square)
-    img = board.generateImage((w, h), marginSize=24, borderBits=1)
-    if img.ndim == 2:
-        img = cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
-    # Orientation cue — keep this edge “up” when mounting / filming
-    cv2.rectangle(img, (0, 0), (w - 1, 48), (245, 245, 245), -1)
+    w, h = sq_cols * px_per_square, sq_rows * px_per_square
+    art = board.generateImage((w, h), marginSize=0, borderBits=1)
+    px_m = px_per_square / cfg.square_m
+    head, edge = round(0.46 * px_per_square), round(0.16 * px_per_square)
+    page_w = max(round(A4_M[0] * px_m), w + 2 * edge)
+    page_h = max(round(A4_M[1] * px_m), h + head + edge)
+    page = np.full((page_h, page_w), 255, np.uint8)
+    x, y = (page_w - w) // 2, head + (page_h - h - head) // 3
+    page[y:y + h, x:x + w] = art
+    img = cv2.cvtColor(page, cv2.COLOR_GRAY2BGR)
     cv2.putText(
-        img,
-        "WRENEYE  TOP  —  keep this edge up",
-        (28, 34),
-        cv2.FONT_HERSHEY_SIMPLEX,
-        0.85,
-        (30, 60, 180),
-        2,
-        cv2.LINE_AA,
+        img, "WRENEYE   TOP - keep this edge up", (x, y - round(0.14 * px_per_square)),
+        cv2.FONT_HERSHEY_SIMPLEX, 0.0075 * px_per_square, (60, 60, 60),
+        max(1, px_per_square // 60), cv2.LINE_AA,
     )
     return img
+
+
+def _with_print_size(png: bytes, px_m: float) -> bytes:
+    """Write the pixels per metre into a PNG, so it prints at its real size."""
+    body = b"pHYs" + struct.pack(">IIB", round(px_m), round(px_m), 1)
+    chunk = struct.pack(">I", 9) + body + struct.pack(">I", zlib.crc32(body))
+    return png[:33] + chunk + png[33:]  # straight after the header
 
 
 def save_board_png(
@@ -145,11 +160,20 @@ def save_board_png(
     cfg = cfg or BoardConfig()
     out = Path(path) if path else BOARD_DIR / "charuco_board.png"
     out.parent.mkdir(parents=True, exist_ok=True)
-    img = generate_board_image(cfg)
-    cv2.imwrite(str(out), img)
-    meta = out.with_suffix(".json")
-    meta.write_text(json.dumps(cfg.to_dict(), indent=2), encoding="utf-8")
+    px = 240
+    img = generate_board_image(cfg, px_per_square=px)
+    out.write_bytes(_with_print_size(cv2.imencode(".png", img)[1].tobytes(), px / cfg.square_m))
+    out.with_suffix(".json").write_text(json.dumps(cfg.to_dict(), indent=2), encoding="utf-8")
     return out
+
+
+def board_is_current(png: Path) -> bool:
+    """The saved board is there, and not one made by an older version."""
+    try:
+        meta = json.loads(png.with_suffix(".json").read_text(encoding="utf-8"))
+        return png.is_file() and int(meta.get("version", 1)) == BOARD_VERSION
+    except (OSError, ValueError, TypeError):
+        return False
 
 
 def _approx_K(width: int, height: int) -> np.ndarray:
