@@ -101,7 +101,10 @@ export class Painter {
     const e = this.eye(p);
     if (e[2] < NEAR) return null;
     const [x, y] = this.flat(e);
-    const f = Math.hypot(this.P[0][0], this.P[0][1], this.P[0][2]);
+    // The first row also holds the picture's middle, times the way the camera looks
+    const [a, , look] = this.P;
+    const middle = a[0] * look[0] + a[1] * look[1] + a[2] * look[2];
+    const f = Math.hypot(a[0] - middle * look[0], a[1] - middle * look[1], a[2] - middle * look[2]);
     return { x, y, r: (this.k * f * BALL_R) / e[2] };
   }
 

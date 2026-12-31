@@ -3640,11 +3640,13 @@ def track_clip_quality(
     _clear_exit_freeze_boxes(dets)
 
     # Snap boxes to the ball's real edge; drops motion-only boxes with no ball
-    sides = [
-        refine_track([fd.det_l for fd in dets], frames_l),
-        refine_track([fd.det_r for fd in dets], frames_r),
-    ]
-    dets = _drop_stray_sightings([FrameDet(det_l=a, det_r=b) for a, b in zip(*sides)], pace)
+    if finder is None:  # the finder measures the edge itself
+        sides = [
+            refine_track([fd.det_l for fd in dets], frames_l),
+            refine_track([fd.det_r for fd in dets], frames_r),
+        ]
+        dets = [FrameDet(det_l=a, det_r=b) for a, b in zip(*sides)]
+    dets = _drop_stray_sightings(dets, pace)
     hits_l = sum(fd.det_l is not None for fd in dets)
     hits_r = sum(fd.det_r is not None for fd in dets)
     hits_both = sum(

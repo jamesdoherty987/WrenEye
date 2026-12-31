@@ -63,7 +63,7 @@ def _flight(x, y, vx, vy, vz, seconds=0.35, size=1.0, noise=0.8):
     for t in np.arange(-seconds, seconds, 1 / 60):
         at = np.array([x + vx * t, y + vy * t - 4.905 * t * t, vz * t])
         for k, side in enumerate((-1, 1)):
-            if not pitch_tests._in_shot(P[k], at, (800, 1280), side, 8.4):
+            if not one_camera.sees_ball(P[k], POS[k], at, (800, 1280), half=3.25, post_w=0.15, radius=0.11):
                 out[k].append(None)
                 continue
             u, v, w = P[k] @ np.append(at, 1)

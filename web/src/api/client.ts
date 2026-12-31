@@ -213,5 +213,5 @@ export const getTestFlight = (shot: string) => get<TestFlight>(`/api/tests/shots
 export const getTestTrack = (run: string, shot: string) => get<TestTrack>(`/api/tests/runs/${run}/${shot}`);
 export const testVideo = (shot: string) => `/api/tests/shots/${shot}/video`;
 export const testThumb = (shot: string) => `/api/tests/shots/${shot}/thumb`;
-export const startTests = (shots: string[] | null) => post("/api/tests/run", { shots });
+export const startTests = (shots: string[] | null) => post<{ data: TestRunner }>("/api/tests/run", { shots });
 export const stopTests = () => post("/api/tests/stop");

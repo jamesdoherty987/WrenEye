@@ -9,15 +9,19 @@ where a bird would set it off.
 
 from __future__ import annotations
 
+from statistics import NormalDist
 from typing import Sequence
 
 import cv2
 import numpy as np
 
+from wreneye.one_camera import fit_flight, focal_px
+
 STEP = 4                 # background maths runs on every 4th pixel's worth of noise
 SPAN_S = 1.6             # how far around a frame its background is taken from
 MIN_SIDE = 5.0
 MAX_BLOBS = 6
+BLUR_PX = 1.6            # how soft an edge is: the lens, the video and the smoothing below
 
 
 def _grey(frame: np.ndarray) -> np.ndarray:
@@ -29,6 +33,7 @@ class MotionFinder:
 
     def __init__(self, frames_l: Sequence[np.ndarray], frames_r: Sequence[np.ndarray], fps: float = 30.0) -> None:
         self._fps = fps
+        self._wh = frames_l[0].shape[1::-1]
         self._found = [self._scan(frames, fps) for frames in (frames_l, frames_r)]
 
     def boxes(self, side: int, i: int) -> list:
@@ -62,10 +67,11 @@ class MotionFinder:
         level = max(3.5, 5.5 * noise)
         mask = (diff > level).astype(np.uint8)
         mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
-        count, _, stats, _ = cv2.connectedComponentsWithStats(mask)
+        count, labels, stats, _ = cv2.connectedComponentsWithStats(mask)
         found = []
         h, w = grey.shape
-        for x, y, bw, bh, area in stats[1:count]:
+        for n in range(1, count):
+            x, y, bw, bh, area = (int(v) for v in stats[n])
             if min(bw, bh) < MIN_SIDE or bw * bh > 0.10 * w * h:
                 continue
             at_edge = x <= 1 or y <= 1 or x + bw >= w - 1 or y + bh >= h - 1
@@ -76,13 +82,27 @@ class MotionFinder:
             strong = float(diff[y:y + bh, x:x + bw].max()) / level
             # Round (a disc fills 79% of its box), solid and clear of the noise
             conf = min(1.0, strong / 4) * (1 - min(1.0, abs(fill - 0.79) / 0.6)) / aspect ** 0.5
+            cut = min(self._spill(diff[y:y + bh, x:x + bw], labels[y:y + bh, x:x + bw] == n, level), 0.25 * min(bw, bh))
+            # Nothing spills over the edge of the picture
+            x0, y0 = x + cut * (x > 1), y + cut * (y > 1)
+            x1, y1 = x + bw - cut * (x + bw < w - 1), y + bh - cut * (y + bh < h - 1)
             found.append((
-                x + bw / 2, y + bh / 2, float(np.clip(conf, 0.10, 0.95)),
-                np.array([x, y, x + bw, y + bh], dtype=np.float64),
+                (x0 + x1) / 2, (y0 + y1) / 2, float(np.clip(conf, 0.10, 0.95)),
+                np.array([x0, y0, x1, y1], dtype=np.float64),
             ))
         found.sort(key=lambda d: d[2], reverse=True)
         return found[:MAX_BLOBS]
 
+
+    @staticmethod
+    def _spill(diff: np.ndarray, blob: np.ndarray, level: float) -> float:
+        """
+        How far a blob reaches past the ball's own edge. It is cut just above
+        the noise, out where the blur ends; the real edge is where the
+        difference is half its full height. Distance comes from the size, so it counts.
+        """
+        share = level / max(level, float(np.percentile(diff[blob], 80)))
+        return BLUR_PX * NormalDist().inv_cdf(1.0 - float(np.clip(share, 0.02, 0.5)))
 
     # ── Which mover is the ball ──────────────────────────────────────────
 
@@ -91,7 +111,7 @@ class MotionFinder:
         Drop everything that doesn't move and measure like one ball: birds,
         rain, posts rocking in the wind. Needs to know where the cameras are.
         """
-        rig = _Rig(P1, P2, pos_l, pos_r, radius, self._fps)
+        rig = _Rig(P1, P2, pos_l, pos_r, radius, self._fps, self._wh)
         paths = [_link(found) for found in self._found]
         best: tuple[float, list] | None = None
         for a in paths[0]:
@@ -157,10 +177,10 @@ def _link(found: list[list]) -> list[dict[int, tuple]]:
 class _Rig:
     """Tells whether paths seen by the cameras could be one ball."""
 
-    def __init__(self, P1, P2, pos_l, pos_r, radius: float, fps: float) -> None:
+    def __init__(self, P1, P2, pos_l, pos_r, radius: float, fps: float, wh: tuple[int, int]) -> None:
         self.P = [np.asarray(P, dtype=float) for P in (P1, P2)]
         self.pos = [np.asarray(p, dtype=float) for p in (pos_l, pos_r)]
-        self.radius, self.fps = radius, fps
+        self.radius, self.fps, self.wh = radius, fps, wh
 
     def _size_off(self, side: int, box: tuple, xyz: np.ndarray) -> float:
         """How many times too big or small the box is for a ball there, as a log."""
@@ -171,7 +191,7 @@ class _Rig:
         b = box[3]
         # The short side: blur stretches a fast ball along its path
         got = max(2.0, 0.5 * min(b[2] - b[0], b[3] - b[1]))
-        return float(np.log(got / (float(np.linalg.norm(P[0, :3])) * self.radius / w)))
+        return float(np.log(got / (focal_px(P) * self.radius / w)))
 
     def pair_score(self, a: dict, b: dict) -> float:
         both = sorted(a.keys() & b.keys())
@@ -202,10 +222,8 @@ class _Rig:
         return len(both) ** 0.5 * fall * inward * float(np.exp(-off / 8 - 2 * abs(big)))
 
     def lone_score(self, side: int, a: dict) -> float:
-        from wreneye.one_camera import fit_flight
-
         n = max(a) + 1
-        shot = fit_flight(side, [a.get(i) for i in range(n)], self.P[side], self.pos[side], self.radius, self.fps)
+        shot = fit_flight(side, [a.get(i) for i in range(n)], self.P[side], self.pos[side], self.radius, self.fps, self.wh)
         if shot is None:
             return 0.0
         size = [self._size_off(side, a[i], np.array(shot.path[i])) for i in a if i in shot.path]

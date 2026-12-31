@@ -29,13 +29,14 @@ import cv2
 import numpy as np
 
 from wreneye.fsio import write_json_atomic
+from wreneye.one_camera import sees_ball
 
 ROOT = Path(__file__).resolve().parents[1]
 SHOTS = ROOT / "samples" / "pitch_tests"
 BUNDLED_RUNS = SHOTS / "results"                    # comes with the app
 RUNS = ROOT / "exports" / "stereo" / "pitch_runs"   # made on this computer
 BALL_MODEL = ROOT / "models" / "football_yolov8n.pt"
-HALF, BEHIND, POST_W, BALL_R = 3.25, 0.05, 0.15, 0.11   # the made goal, in metres
+HALF, POST_W, BALL_R = 3.25, 0.15, 0.11   # the made goal, in metres
 SAFE_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 
 
@@ -125,23 +126,6 @@ def _box(det):
     return None if det is None else [round(float(x)) for x in det[3][:4]]
 
 
-def _in_shot(P: np.ndarray, xyz, wh: tuple[int, int], side: int, post_top: float) -> bool:
-    """The whole ball is inside this camera's picture, and not behind the post beside it."""
-    u, v, w = P @ np.array([*xyz, 1.0])
-    if w <= 0:
-        return False
-    r = 0.9 * BALL_R * float(np.linalg.norm(P[0, :3])) / w
-    if not (r < u / w < wh[0] - r and r < v / w < wh[1] - r):
-        return False
-    lens, post = np.array([side * HALF, -BEHIND]), np.array([side * (HALF + POST_W / 2), 0.0])
-    to_ball, to_post = np.array([xyz[0], xyz[2]]) - lens, post - lens
-    away = float(np.hypot(*to_ball))
-    along = float(to_post @ to_ball) / away
-    if not 0 < along < away or xyz[1] * along / away > post_top:
-        return True
-    return abs(float(to_post[0] * to_ball[1] - to_post[1] * to_ball[0])) / away > POST_W / 2
-
-
 def check_shot(shot_id: str, model=None) -> dict:
     """Follow the ball in one shot, make the call and compare it with the truth."""
     from wreneye import stereo_plane_calib as plane
@@ -179,7 +163,8 @@ def check_shot(shot_id: str, model=None) -> dict:
     call = got.call.value if got.call.value in ("goal", "wide", "post") else "no_cross"
     path, truth = [_r(p) for p in got.frame_xyz], shot["path"]
     off = [float(np.linalg.norm(np.subtract(p, t))) for p, t in zip(path, truth) if p]
-    could = sum(_in_shot(P1, t, (w, h), -1, shot["post_top"]) and _in_shot(P2, t, (w, h), 1, shot["post_top"]) for t in truth)
+    goal = dict(half=HALF, post_w=POST_W, radius=BALL_R, post_top=shot["post_top"])
+    could = sum(sees_ball(P1, pos_l, t, (w, h), **goal) and sees_ball(P2, pos_r, t, (w, h), **goal) for t in truth)
     cross = _r(got.crossing_xyz) if call != "no_cross" else None
     miss = None
     if cross and shot["cross"]:

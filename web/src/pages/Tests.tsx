@@ -60,7 +60,8 @@ export function TestsPage() {
 
   const shots = data?.shots ?? [];
   const runs = data?.runs ?? [];
-  const run = runs.find((r) => r.id === picked) ?? runs[0] ?? null;
+  // A run of a few shots shouldn’t hide the last full one, unless it was just started
+  const run = runs.find((r) => r.id === picked) ?? runs.find((r) => r.all_shots) ?? runs[0] ?? null;
   const before = run ? (runs[runs.indexOf(run) + 1] ?? null) : null;
   const results = useMemo(() => new Map(run?.results.map((r) => [r.id, r])), [run]);
   const earlier = useMemo(() => new Map(before?.results.map((r) => [r.id, r])), [before]);
@@ -78,8 +79,8 @@ export function TestsPage() {
 
   const start = async (ids: string[] | null) => {
     try {
-      await startTests(ids);
-      setPicked(null);
+      const { data } = await startTests(ids);
+      setPicked(data.run ?? null);
       await load();
     } catch (e) {
       show(errorToast(e));
@@ -113,7 +114,7 @@ export function TestsPage() {
     return (
       <ShotDetail
         shot={shots[at]}
-        run={run}
+        run={results.has(open) ? run : (runs.find((r) => r.results.some((x) => x.id === open)) ?? run)}
         runs={runs}
         onRun={setPicked}
         place={[i + 1, row.length]}
@@ -149,11 +150,11 @@ export function TestsPage() {
         ) : (
           <Button look="primary" off={running} onClick={() => start(filtered ? listed.map((s) => s.id) : null)}>
             <Play size={16} fill="currentColor" />
-            {filtered ? `Run these ${listed.length}` : `Run all ${shots.length} shots`}
+            {filtered ? listed.length === 1 ? "Run this shot" : `Run these ${listed.length}` : `Run all ${shots.length} shots`}
           </Button>
         )}
         <RunList runs={runs} current={run} onPick={setPicked} />
-        <div className="flex min-h-[360px] flex-1 flex-col max-lg:hidden">
+        <div className="flex min-h-[260px] flex-1 flex-col max-lg:hidden">
           <h2 className="eyebrow mb-2">Where they crossed</h2>
           <GoalMap shots={listed} results={results} hot={hot} onHot={setHot} />
         </div>
@@ -278,9 +279,9 @@ function Figure({ title, value, was }: { title: string; value: number | null; wa
 function RunList({ runs, current, onPick }: { runs: TestRun[]; current: TestRun | null; onPick: (id: string) => void }) {
   if (!runs.length) return null;
   return (
-    <div className="min-h-0">
+    <div className="flex min-h-[150px] flex-col">
       <h2 className="eyebrow mb-2">Runs</h2>
-      <ul className="max-h-[212px] overflow-y-auto border-y border-ink-600">
+      <ul className="max-h-[212px] min-h-0 overflow-y-auto border-y border-ink-600">
         {runs.map((r) => (
           <li key={r.id} className="border-b border-ink-700 last:border-0">
             <button
@@ -295,7 +296,7 @@ function RunList({ runs, current, onPick }: { runs: TestRun[]; current: TestRun 
               <span className="min-w-0 flex-1">
                 <span className="block truncate font-semibold">{runName(r)}</span>
                 <span className="block truncate text-[12px] text-paper/50">
-                  {r.results.length < r.planned ? `${r.results.length} of ${r.planned} shots` : `${r.planned} shots`}
+                  {r.results.length < r.planned ? `${r.results.length} of ${r.planned} shots` : r.planned === 1 ? "1 shot" : `${r.planned} shots`}
                   {r.bundled ? " · came with WrenEye" : ""}
                 </span>
               </span>
