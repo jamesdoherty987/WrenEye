@@ -29,7 +29,7 @@ import cv2
 import numpy as np
 
 from wreneye.fsio import write_json_atomic
-from wreneye.one_camera import sees_ball
+from wreneye.flight_fit import Goal, lens_at, visible
 
 ROOT = Path(__file__).resolve().parents[1]
 SHOTS = ROOT / "samples" / "pitch_tests"
@@ -163,8 +163,8 @@ def check_shot(shot_id: str, model=None) -> dict:
     call = got.call.value if got.call.value in ("goal", "wide", "post") else "no_cross"
     path, truth = [_r(p) for p in got.frame_xyz], shot["path"]
     off = [float(np.linalg.norm(np.subtract(p, t))) for p, t in zip(path, truth) if p]
-    goal = dict(half=HALF, post_w=POST_W, radius=BALL_R, post_top=shot["post_top"])
-    could = sum(sees_ball(P1, pos_l, t, (w, h), **goal) and sees_ball(P2, pos_r, t, (w, h), **goal) for t in truth)
+    in_view = [visible(P, lens_at(P), truth, (w, h), Goal(HALF, POST_W, BALL_R), shot["post_top"]) for P in (P1, P2)] if truth else [[False]]
+    could = int(np.logical_and.reduce(in_view).sum())
     cross = _r(got.crossing_xyz) if call != "no_cross" else None
     miss = None
     if cross and shot["cross"]:
@@ -179,6 +179,8 @@ def check_shot(shot_id: str, model=None) -> dict:
         "cross": cross,
         "cross_frame": int(got.crossing_frame_i) if cross else None,
         "cross_error_cm": miss,
+        "doubt_cm": round(200 * got.cross_doubt_m, 1) if cross and got.cross_doubt_m is not None else None,
+        "speed_kmh": round(3.6 * got.speed_ms) if cross and got.speed_ms is not None else None,
         "track_error_cm": round(100 * float(np.median(off)), 1) if off else None,
         "seen": sum(d.det_l is not None and d.det_r is not None for d in dets),
         "could_see": could,

@@ -15,7 +15,7 @@ from typing import Sequence
 import cv2
 import numpy as np
 
-from wreneye.one_camera import fit_flight, focal_px
+from wreneye.flight_fit import Goal, focal_px, one_ball
 
 STEP = 4                 # background maths runs on every 4th pixel's worth of noise
 SPAN_S = 1.6             # how far around a frame its background is taken from
@@ -222,12 +222,12 @@ class _Rig:
         return len(both) ** 0.5 * fall * inward * float(np.exp(-off / 8 - 2 * abs(big)))
 
     def lone_score(self, side: int, a: dict) -> float:
-        n = max(a) + 1
-        shot = fit_flight(side, [a.get(i) for i in range(n)], self.P[side], self.pos[side], self.radius, self.fps, self.wh)
-        if shot is None:
+        # Only the ball's size matters here, not the posts
+        path = one_ball(side, [a.get(i) for i in range(max(a) + 1)], self.P[side], Goal(0.0, 0.0, self.radius), fps=self.fps, wh=self.wh)
+        if path is None:
             return 0.0
-        size = [self._size_off(side, a[i], np.array(shot.path[i])) for i in a if i in shot.path]
-        return len(a) ** 0.5 if size and abs(float(np.median(size))) < 0.35 else 0.0
+        size = [self._size_off(side, a[i], xyz) for i, xyz in path.items()]
+        return len(a) ** 0.5 if abs(float(np.median(size))) < 0.35 else 0.0
 
 
 class ReadyBoxes:

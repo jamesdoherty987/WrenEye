@@ -60,6 +60,8 @@ REPLAY_TICK_S = 1.0 / 30.0
 MAX_DEMO_FRAMES = 400
 # Replays from the cameras keep this much either side of the ball
 REPLAY_PAD_S = 1.0
+# How slow the automatic speed goes at the line
+AUTO_SLOW = 0.125
 
 
 def rig_cameras(data: dict, clicks: plane.ClickState, s: AppSettings, wh: tuple[int, int]):
@@ -762,6 +764,17 @@ class WebSession:
         self._push_frames()
         return i
 
+    def _replay_pace(self) -> float:
+        """Playing speed right now. 0 is automatic: quick, then slow through the crossing."""
+        if self.call.speed:
+            return max(0.125, float(self.call.speed))
+        mark = getattr(self._last_event, "mark_frame_i", None)
+        if mark is None:
+            return 0.5
+        # Seconds before (or after) the line, at the speed it happened
+        away = (int(self.call.frame_i) - int(mark)) / (self.call.clip_fps or TUNED_FPS)
+        return AUTO_SLOW if -0.15 <= away <= 0.08 else 0.5 if -0.6 <= away <= 0.3 else 1.0
+
     def _tick_replay(self) -> None:
         now = time.perf_counter()
         with self._lock:
@@ -769,7 +782,7 @@ class WebSession:
             if n == 0:
                 return
             prev_i = int(self.call.frame_i)
-            speed = max(0.125, float(self.call.speed or 1.0))
+            speed = self._replay_pace()
             if not self.call.playing:
                 self._replay_clock = None
             else:
@@ -1047,7 +1060,7 @@ class WebSession:
         if job != self._watch_id:
             return
 
-        example = result is None or int(result.n_stereo or 0) < 1
+        example = result is None or (int(result.n_stereo or 0) < 1 and result.crossing_xyz is None)
         if result is None:
             ec = EventCall.GOAL
             for member in EventCall:
@@ -1408,7 +1421,7 @@ class WebSession:
                 frame_i=0,
                 frame_n=len(result.frames_l),
                 playing=True,
-                speed=0.5,
+                speed=0.0,  # automatic
                 metrics=metrics0
                 or ui_helpers.format_crossing_summary(
                     result.crossing_xyz,
@@ -1680,7 +1693,7 @@ class WebSession:
                 self.call.metrics = self._metrics_for_frame(self._last_event, self.call.frame_i)
                 refresh = True
             elif kind == "speed" and value is not None:
-                self.call.speed = float(np.clip(float(value), 0.125, 2.0))
+                self.call.speed = float(np.clip(float(value), 0.125, 2.0)) if float(value) else 0.0
                 self._replay_accum = 0.0
         if refresh:
             self._publish_replay_frame(force=True)

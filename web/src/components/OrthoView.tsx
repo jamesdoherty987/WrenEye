@@ -16,7 +16,7 @@ type Sheet = {
 };
 
 const VIEWS: { id: View; title: string }[] = [
-  { id: "front", title: "Front" },
+  { id: "front", title: "From behind the goal" },
   { id: "end", title: "Side" },
   { id: "plan", title: "From above" },
 ];
@@ -62,7 +62,8 @@ function layout(s: OrthoScene, width: number, height: number): Sheet {
       const r = rects[view];
       if (view === "front") return [r.x + x - b.x0, r.y + b.y1 - y];
       if (view === "end") return [r.x + z - b.z0, r.y + b.y1 - y];
-      return [r.x + x - b.x0, r.y + z - b.z0];
+      // With the right post on the right, seen from above, the field is at the top
+      return [r.x + x - b.x0, r.y + b.z1 - z];
     },
   };
 }
