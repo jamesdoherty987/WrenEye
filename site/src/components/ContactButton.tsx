@@ -7,7 +7,7 @@ export function ContactButton({ className }: { className?: string }) {
     <a
       href={CONTACT_HREF}
       className={cn(
-        "group inline-flex h-12 items-center gap-2 bg-pitch px-6 text-[14px] font-bold tracking-[0.08em] text-ink uppercase transition-colors hover:bg-paper",
+        "group inline-flex h-12 items-center gap-2 bg-pitch px-6 text-[15px] font-bold text-ink transition-[background-color,scale] active:scale-[0.98] hover:bg-paper",
         className,
       )}
     >

@@ -1,0 +1,48 @@
+{
+  "light_sunset_point": {
+    "call": "goal",
+    "callAt": 1.23
+  },
+  "out_by_8": {
+    "call": "wide",
+    "callAt": 1.23
+  },
+  "hits_post_back": {
+    "call": "post",
+    "callAt": 1.23
+  },
+  "falls_short": {
+    "call": "no_cross",
+    "callAt": 1.23
+  },
+  "fast_night": {
+    "call": "goal",
+    "callAt": 1.23,
+    "length": 4.0
+  },
+  "light_rain_point": {
+    "call": "goal",
+    "callAt": 1.23,
+    "length": 4.0
+  },
+  "slow_mist": {
+    "call": "goal",
+    "callAt": 1.23,
+    "length": 4.0
+  },
+  "fast_close_sunset": {
+    "call": "post",
+    "callAt": 1.23,
+    "length": 4.0
+  },
+  "high_23": {
+    "call": "goal",
+    "callAt": 1.23,
+    "length": 4.0
+  },
+  "wide_drift": {
+    "call": "wide",
+    "callAt": 1.23,
+    "length": 4.0
+  }
+}

@@ -27,6 +27,10 @@ export const FAQ: { q: string; a: string }[] = [
     a: "Around ten seconds after the ball crosses the line.",
   },
   {
+    q: "Are the clips on this page real?",
+    a: "No. They are computer-made shots that we use for testing. The yellow line and the call come from running WrenEye's tracking on them.",
+  },
+  {
     q: "Which codes does it cover?",
     a: "Gaelic football now. Hurling and camogie are next.",
   },

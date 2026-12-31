@@ -11,6 +11,10 @@ npm run preview
 
 Copy lives in the components under `src/components/`; FAQ and the contact email are in `src/content.ts` (the FAQ also feeds the FAQPage structured data).
 
+## Clips
+
+The videos in `public/clips/` are simulated shots: rendered on a computer-made pitch, with WrenEye's tracking from the pitch tests drawn on top. `src/shots.ts` says which ones are shown and their captions. `scripts/make-clips.py` makes them, and needs `tools/render_pitch_demo.py` and the shots in `samples/pitch_tests/`.
+
 ## Deploy (Vercel)
 
 1. Push the repo to GitHub, then in Vercel: **Add New → Project → import the repo**.
