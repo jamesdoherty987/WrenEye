@@ -169,7 +169,7 @@ def main() -> int:
         )
         result = ev.decide_from_dets(
             dets, P1, P2, pos_l, pos_r, baseline, z_plane=0.0,
-            align_clicks=align_clicks, fps=fps,
+            align_clicks=align_clicks, fps=fps, wh=(w, h),
         )
         got = result.call.value.upper()
         cross = format_crossing_summary(result.crossing_xyz, baseline, call_banner=got)

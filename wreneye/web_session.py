@@ -31,6 +31,7 @@ from wreneye.event_pipeline import (
 from wreneye.fsio import write_json_atomic
 from wreneye.lens_calib import load_lens_calib, undistort_pair
 from wreneye.local_cams import CameraPair, Clip, find_cameras
+from wreneye.motion_finder import MotionFinder
 from wreneye.ortho_view import build_scene
 from wreneye.settings import AppSettings, apply_settings, get_settings, resolve_goal_rig
 from wreneye import ui as ui_helpers
@@ -58,6 +59,27 @@ REPLAY_TICK_S = 1.0 / 30.0
 MAX_DEMO_FRAMES = 400
 # Replays from the cameras keep this much either side of the ball
 REPLAY_PAD_S = 1.0
+
+
+def rig_cameras(data: dict, clicks: plane.ClickState, s: AppSettings, wh: tuple[int, int]):
+    """Both cameras worked out from the marked posts: (P1, P2, left position, right position)."""
+    from wreneye import stereo_config as scfg
+    from wreneye.cam_angles import stereo_projs
+
+    pos_l, pos_r = (
+        np.asarray(p, dtype=np.float64)
+        for p in scfg.camera_positions(float(s.baseline_m), float(s.behind_m))
+    )
+    h_left = float(data.get("h_left_deg", data.get("h_angle_deg", s.h_angle_deg)))
+    h_right = float(data.get("h_right_deg", -abs(s.h_angle_deg)))
+    focal = float(data.get("focal_px", scfg.FOCAL_FX_SPEC))
+    P1, P2 = stereo_projs(
+        clicks, pos_l=pos_l, pos_r=pos_r,
+        nominal=(h_left, h_right, float(data.get("v_angle_deg", s.v_angle_deg))),
+        focal_l=focal, focal_r=focal, wh_l=wh, wh_r=wh,
+        click_wh=(int(data.get("image_width") or wh[0]), int(data.get("image_height") or wh[1])),
+    )
+    return P1, P2, pos_l, pos_r
 
 
 class _UprightFrames(Sequence):
@@ -487,6 +509,11 @@ class WebSession:
             return s
         baseline, behind, _ = resolve_goal_rig(s, gaa_goal=True)
         return replace(s, gaa_goal=True, baseline_m=baseline, behind_m=behind)
+
+    def _demo_is_rendered(self) -> bool:
+        """A made pitch clip: plain enough to find the ball by movement alone."""
+        demo = get_demo(self.demo_name) if self.mode == "demo" and self.demo_name else None
+        return demo is not None and demo.gaa_goal
 
     def _open_demo(self, name: str | None) -> None:
         demo = get_demo(name)
@@ -963,7 +990,8 @@ class WebSession:
                     break
                 fl = cam_orient.orient_side(raw_l, "left", self._orient)
                 fr = cam_orient.orient_side(raw_r, "right", self._orient)
-                fl, fr = undistort_pair(fl, fr)
+                if not demo.gaa_goal:  # a made clip has no lens to straighten
+                    fl, fr = undistort_pair(fl, fr)
                 frames_l.append(fl)
                 frames_r.append(fr)
         finally:
@@ -1070,31 +1098,24 @@ class WebSession:
         job: int | None,
     ) -> EventResult | None:
         model = self._ball_model()
+        finder = None
         if model is None:
-            return None
-        from wreneye import stereo_config as scfg
+            if not self._demo_is_rendered():
+                return None
+            LOG.info("No ball model, so the ball is found by its movement in this clip")
+            finder = MotionFinder(frames_l, frames_r, fps)
         from wreneye.event_pipeline import (
             decide_from_dets,
             sync_right_to_left,
             track_clip_quality,
         )
         from wreneye.event_pipeline import _build_trail_uvs as build_trail_uvs
-        from wreneye.cam_angles import stereo_projs
-        from wreneye.stereo_config import camera_positions
 
         s = self._rig()
         h, w = frames_l[0].shape[:2]
         data = self.plane_snap if isinstance(self.plane_snap, dict) else {}
         # Mouth / cam spacing = settings only (never plane.json / click span)
         baseline = float(s.baseline_m)
-        behind = float(s.behind_m)
-        h_left = float(data.get("h_left_deg", data.get("h_angle_deg", s.h_angle_deg)))
-        h_right = float(data.get("h_right_deg", -abs(s.h_angle_deg)))
-        v_angle = float(data.get("v_angle_deg", s.v_angle_deg))
-        focal = float(data.get("focal_px", scfg.FOCAL_FX_SPEC))
-        pos_l_t, pos_r_t = camera_positions(baseline, behind)
-        pos_l = np.asarray(pos_l_t, dtype=np.float64)
-        pos_r = np.asarray(pos_r_t, dtype=np.float64)
         clicks = plane.ClickState()
         clicks.load_dict(data.get("clicks") or {})
         if not clicks.both_posts_ready():
@@ -1102,11 +1123,7 @@ class WebSession:
             clicks.far_r = list(self.align.far_r[:2])
             clicks.near_l = list(self.align.near_l[:2])
             clicks.near_r = list(self.align.near_r[:2])
-        P1, P2 = stereo_projs(
-            clicks, pos_l=pos_l, pos_r=pos_r, nominal=(h_left, h_right, v_angle),
-            focal_l=focal, focal_r=focal, wh_l=(w, h), wh_r=(w, h),
-            click_wh=(int(data.get("image_width") or w), int(data.get("image_height") or h)),
-        )
+        P1, P2, pos_l, pos_r = rig_cameras(data, clicks, s, (w, h))
 
         def progress(i: int, n: int) -> bool:
             if job is not None and job != self._watch_id:
@@ -1130,6 +1147,7 @@ class WebSession:
             require_stereo=False,
             fps=fps,
             on_progress=progress,
+            finder=finder,
         )
         if not dets or (job is not None and job != self._watch_id):
             return None
@@ -1142,7 +1160,7 @@ class WebSession:
             result = decide_from_dets(
                 sync_right_to_left(dets, *times) if times else dets,
                 P1, P2, pos_l, pos_r, baseline,
-                align_clicks=clicks, fps=fps,
+                align_clicks=clicks, fps=fps, wh=(w, h),
             )
         else:
             # Boxes + 2D trail without a plane (no 3D call)

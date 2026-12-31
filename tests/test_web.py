@@ -247,11 +247,19 @@ def test_rotating_a_camera_flags_old_posts(session):
 
 # —— running a demo ——
 def test_demo_without_a_model_is_marked_as_an_example(session):
-    open_demo(session)
+    open_demo(session, "demo_goal")
     session.arm()
     assert wait_for(lambda: session.phase == "replay")
     call = session.snapshot()["call"]
     assert call["example"] and call["confidence"] == 0
+
+
+def test_pitch_demo_is_called_without_a_model(session):
+    open_demo(session, "demo_pitch_post")
+    session.arm()
+    assert wait_for(lambda: session.phase == "replay", 60)
+    call = session.snapshot()["call"]
+    assert call["call"] == "post" and not call["example"]
 
 
 def test_cancelled_check_does_not_pop_up_later(session):

@@ -44,12 +44,23 @@ settings say. In the web app the posts come ready marked; the Qt window uses the
 mark them there first.
 
 ```bash
-pip install bpy opencv-python-headless          # Blender, in its own environment
-python tools/render_pitch_demo.py --shot wide   # one clip again (needs ffmpeg)
-python tools/render_pitch_demo.py --view wide --out some/folder   # seen from the pitch, in colour
+pip install bpy opencv-python-headless                  # Blender, in its own environment
+python tools/render_pitch_demo.py wide --again          # one clip again (needs ffmpeg)
+python tools/render_pitch_demo.py wide --look night --still shot.png   # one picture, in another light
 ```
 
-To make a new shot, add a line to `SHOTS` in that file.
+To make a new shot, add a line to `DEMOS` or `TESTS` in `tools/pitch_shots.py`.
+
+## The pitch tests
+
+`pitch_tests/<shot>/` holds 58 more made shots for the **Tests** page: the two goal cameras
+(`left.mp4`, `right.mp4`), a video for people (`view.mp4`: the view from the pitch beside both cameras)
+and `shot.json` with the true flight, picture by picture. `plane.json` has the posts marked, the same for
+all of them, and `results/` a finished run. The same script makes any that are missing:
+
+```bash
+python tools/render_pitch_demo.py
+```
 
 ## Add another
 
