@@ -424,6 +424,14 @@ class WebSession:
             return "problem"
         return "checking" if self._checking else "watching"
 
+    def _tell_referee(self, result: EventResult, *, practice: bool = False) -> None:
+        # Not seen well enough to say: `call` is no_cross, but it isn't "still in play"
+        unsure = result.banner.strip().upper() == "NO CALL"
+        self.referee.publish(
+            "no_call" if unsure else result.call.value,
+            confidence=0.0 if unsure else result.confidence, practice=practice,
+        )
+
     def _push_state(self) -> None:
         self.referee.set_status(self._referee_status())
         self._broadcast({"type": "state", "state": self.snapshot()})
@@ -905,7 +913,7 @@ class WebSession:
             LOG.info("No shot in that clip, still watching")
             return
         # Before the replay opens, which may have to wait for an earlier one to be closed
-        self.referee.publish(result.call.value, confidence=result.confidence)
+        self._tell_referee(result)
         # Write the video while the replay opens; it keeps its own list of pictures
         threading.Thread(
             target=self._save_event, args=(replace(result), clip.fps),
@@ -1079,7 +1087,7 @@ class WebSession:
             result.clip_fps = result.clip_fps or clip_fps
 
         detail = ui_helpers.explain_call(result.banner).meaning
-        self.referee.publish(result.call.value, confidence=result.confidence, practice=True)
+        self._tell_referee(result, practice=True)
         if not example:  # a call nobody made doesn't belong among the events
             threading.Thread(
                 target=self._save_event, args=(replace(result), result.clip_fps),

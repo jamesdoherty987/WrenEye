@@ -78,7 +78,7 @@ GET http://<laptop>:8788/calls?code=123456&after=0&wait=5
             "confidence": 93, "practice": false, "age_s": 0.2}]}
 ```
 
-Send the last `rev` back as `after`: the answer comes when something changes, or after `wait` seconds (25 at most). `calls` has the newest first, up to ten. `call` is `goal`, `wide`, `post`, `no_cross`, `short` or `test`; `confidence` can be null; `practice` marks demos and tests. `status` is `watching`, `checking`, `paused` or `problem`. A wrong code gets 403, and ten in a minute get 429.
+Send the last `rev` back as `after`: the answer comes when something changes, or after `wait` seconds (25 at most). `calls` has the newest first, up to ten. `call` is `goal`, `wide`, `post`, `no_cross` (still in play), `no_call` (not seen well enough to say), `short` or `test`; `confidence` can be null; `practice` marks demos and tests. `status` is `watching`, `checking`, `paused` or `problem`. A wrong code gets 403, and ten in a minute get 429.
 
 | Watch | What an app needs |
 |---|---|

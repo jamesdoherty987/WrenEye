@@ -150,6 +150,21 @@ def test_live_call_is_sent_before_an_open_replay_is_closed(monkeypatch):
         s.shutdown()
 
 
+@pytest.mark.parametrize(("banner", "sent"), [
+    ("NO CALL", ("no_call", "No call", None)),
+    ("STILL IN PLAY", ("no_cross", "Still in play", 70)),
+])
+def test_not_sure_is_not_sent_as_still_in_play(banner, sent):
+    s = web_session.WebSession()
+    try:
+        s.referee.start()
+        s._tell_referee(EventResult(call=EventCall.NO_CROSS, banner=banner, confidence=70.0))
+        call = s.referee.latest()["calls"][0]
+        assert (call["call"], call["title"], call["confidence"]) == sent
+    finally:
+        s.shutdown()
+
+
 def test_status_follows_the_cameras():
     s = web_session.WebSession()
     try:

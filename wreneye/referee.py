@@ -52,6 +52,7 @@ TITLES = {
     "wide": "Wide",
     "post": "Off the post",
     "no_cross": "Still in play",
+    "no_call": "No call",
     "short": "Too short",
     "test": "Test",
 }
