@@ -44,15 +44,19 @@ export const replay = {
 
 export const lastFrame = (call: CallState) => Math.max(0, call.frame_n - 1);
 
+/** 0.27 → 27 cm, 1.62 → 1.6 m */
+export const distance = (m: number) => (m < 1 ? `${Math.round(m * 100)} cm` : `${m.toFixed(1)} m`);
+
 /** How far the ball was from the nearer post when it crossed, edge to edge. */
 export function gapAtLine(scene: OrthoScene | null) {
   if (!scene?.cross) return "";
-  const x = scene.cross.x;
+  const { cross } = scene;
+  const x = cross.x;
   const post = x < 0 ? "left" : "right";
   const inside = scene.half - Math.abs(x) - scene.ball_r;
   const outside = Math.abs(x) - scene.ball_r - scene.half - 2 * scene.post_r;
-  const cm = (m: number) => (m < 0.01 ? "Less than 1 cm" : `${Math.round(m * 100)} cm`);
-  if (inside >= 0) return `${cm(inside)} inside the ${post} post.`;
-  if (outside >= 0) return `${cm(outside)} outside the ${post} post.`;
+  const far = (m: number) => (m < 0.01 ? "Less than 1 cm" : (cross.doubt ?? 0) > 0.1 ? `About ${distance(m)}` : distance(m));
+  if (inside >= 0) return `${far(inside)} inside the ${post} post.`;
+  if (outside >= 0) return `${far(outside)} outside the ${post} post.`;
   return `It overlapped the ${post} post.`;
 }

@@ -8,7 +8,8 @@ import { BALL_R, COLOR, type Show } from "./tests/draw";
 
 const VIEWS = [
   { id: "corner", title: "Corner" },
-  { id: "front", title: "Front" },
+  { id: "front", title: "From the pitch" },
+  { id: "behind", title: "From behind" },
   { id: "side", title: "Along the line" },
   { id: "above", title: "Above" },
 ] as const;
@@ -99,9 +100,14 @@ function build(host: HTMLDivElement, goal: Goal, truth: Vec3[], track: Flight | 
   const renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setPixelRatio(Math.min(2, devicePixelRatio));
   host.appendChild(renderer.domElement);
-  const scene = new THREE.Scene();
-  scene.background = new THREE.Color("#0b0e0c");
-  scene.fog = new THREE.Fog("#0b0e0c", 26 * (goal.half / 3.25), 70 * (goal.half / 3.25));
+  const stage = new THREE.Scene();
+  // Metres here have the field at +z and the right post at +x, as seen from behind
+  // the goal. 3D space is the other way round, so everything is built in a mirror.
+  const scene = new THREE.Group();
+  scene.scale.x = -1;
+  stage.add(scene);
+  stage.background = new THREE.Color("#0b0e0c");
+  stage.fog = new THREE.Fog("#0b0e0c", 26 * (goal.half / 3.25), 70 * (goal.half / 3.25));
   const camera = new THREE.PerspectiveCamera(38, 1, 0.02, 200);
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
@@ -153,6 +159,10 @@ function build(host: HTMLDivElement, goal: Goal, truth: Vec3[], track: Flight | 
     const post = new THREE.Mesh(new THREE.CylinderGeometry(POST_W / 2, POST_W / 2, postTall, 20), paint);
     post.position.set(s * POST_X, ground + postTall / 2, 0);
     scene.add(post);
+    const name = letter(s < 0 ? "L" : "R");
+    name.position.set(s * (POST_X + 0.55 * unit), ground + 0.55 * unit, 0);
+    name.scale.setScalar(0.8 * unit);
+    scene.add(name);
   }
   const barY = -0.12 * unit;
   const bar = new THREE.Mesh(new THREE.CylinderGeometry(POST_W * 0.4, POST_W * 0.4, 2 * POST_X, 16), paint);
@@ -235,7 +245,7 @@ function build(host: HTMLDivElement, goal: Goal, truth: Vec3[], track: Flight | 
       if (t === 1) from = null;
     }
     const moving = controls.update();
-    renderer.render(scene, camera);
+    renderer.render(stage, camera);
     if (from || moving) ask();
   };
   const ask = () => {
@@ -259,7 +269,7 @@ function build(host: HTMLDivElement, goal: Goal, truth: Vec3[], track: Flight | 
   return {
     look(view: View, glide: boolean) {
       const r = Math.max(20 * unit, Math.min(top, 16 * unit) * 2.45);
-      const way = { corner: [0.62, 0.3, 0.85], front: [0, 0.06, 1.05], side: [1.08, 0.05, 0.001], above: [0.001, 1.25, 0.2] }[view];
+      const way = { corner: [0.62, 0.3, 0.85], front: [0, 0.06, 1.05], behind: [0, 0.06, -1.05], side: [1.08, 0.05, 0.001], above: [0.001, 1.25, 0.2] }[view];
       controls.target.copy(middle);
       const to = middle.clone().add(new THREE.Vector3(...way).multiplyScalar(r));
       if (glide) from = { at: camera.position.clone(), to, start: performance.now() };
@@ -306,12 +316,28 @@ function build(host: HTMLDivElement, goal: Goal, truth: Vec3[], track: Flight | 
         if (o instanceof THREE.Mesh || o instanceof THREE.Line) {
           o.geometry.dispose();
           for (const m of [o.material].flat()) m.dispose();
+        } else if (o instanceof THREE.Sprite) {
+          o.material.map?.dispose();
+          o.material.dispose();
         }
       });
       renderer.dispose();
       renderer.domElement.remove();
     },
   };
+}
+
+/** A post's name, always facing you. */
+function letter(text: string) {
+  const c = document.createElement("canvas");
+  c.width = c.height = 64;
+  const pen = c.getContext("2d")!;
+  pen.font = "700 46px sans-serif";
+  pen.textAlign = "center";
+  pen.textBaseline = "middle";
+  pen.fillStyle = "#edf0ea";
+  pen.fillText(text, 32, 34);
+  return new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), transparent: true, opacity: 0.75 }));
 }
 
 /** A round line through the points that can be drawn part of the way. */

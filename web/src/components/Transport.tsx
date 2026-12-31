@@ -8,6 +8,9 @@ export const SPEEDS = [
   { id: 0.25, title: "¼", hint: "Quarter speed" },
 ] as const;
 
+/** The replay after a call can also slow itself down for the crossing. */
+export const REPLAY_SPEEDS = [{ id: 0, title: "Auto", hint: "Slows right down as the ball gets to the line" }, ...SPEEDS] as const;
+
 /** Runs of frames where the ball was tracked, as [first, last]. */
 export type Span = [number, number];
 
@@ -126,6 +129,7 @@ export function TransportBar({
   frame,
   count,
   speed,
+  speeds = SPEEDS,
   onSpeed,
   play,
   timeline,
@@ -135,6 +139,7 @@ export function TransportBar({
   frame: number;
   count: number;
   speed: number;
+  speeds?: readonly { id: number; title: string; hint: string }[];
   onSpeed: (speed: number) => void;
   play: ReactNode;
   timeline: ReactNode;
@@ -158,8 +163,8 @@ export function TransportBar({
       <Segmented
         size="sm"
         label="Speed"
-        options={SPEEDS}
-        value={(SPEEDS.find((s) => s.id === speed)?.id ?? 1) as number}
+        options={speeds}
+        value={speeds.find((s) => s.id === speed)?.id ?? 1}
         onChange={onSpeed}
       />
       {children}

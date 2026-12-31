@@ -391,6 +391,14 @@ def explain_call(
             color=WARN,
             short="TOO SHORT",
         )
+    if raw == "NO CALL":
+        return CallCopy(
+            title="NO CALL",
+            meaning="The cameras didn't see enough of the ball to be sure.",
+            next_step="Watch the replay, or go by what was seen from the pitch.",
+            color=WARN,
+            short="NO CALL",
+        )
     if raw in ("NO 3D", "NO DEPTH", "NODEPTH"):
         return CallCopy(
             title="NO DEPTH",

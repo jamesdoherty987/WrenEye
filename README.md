@@ -28,7 +28,7 @@ Copy `models/football_yolov8n.pt` onto the machine if you already trained.
 
 ## Web UI (primary)
 
-React operator console: **Watch** (cameras, demos, calls and replays), **Setup** (a four-step guide), **Clips** (review and label), **Tests** (made shots on a full-size goal, see below), **Train** (teach it the ball) and **Settings** (including lens calibration). Press **?** in the app for the keyboard shortcuts.
+React operator console: **Watch** (cameras, demos, calls and replays), **Setup** (a four-step guide), **Clips** (review and label), **Tests** (made shots on a full-size goal, see below), **Train** (teach it the ball) and **Settings** (including lens calibration and the referee's watch). Press **?** in the app for the keyboard shortcuts.
 
 ```bash
 # backend (API + WebSocket on :8787)
@@ -58,9 +58,35 @@ python -m wreneye.pitch_tests                # every shot
 python -m wreneye.pitch_tests fast birds     # shots with these words in their id
 ```
 
+To see how the call does on shots nobody tuned it for, `python tools/flight_check.py` makes thousands of random flights, with drag, spin, bounces off the posts and gaps in the tracking, and scores them in about half a minute. It skips the pictures, so it tests the measuring and the call, not finding the ball. `--seed` gives other flights, `--marks 3` marks the posts 3 pixels off.
+
 With a trained model installed the runs use it. Without one they find the ball by its movement, which only suits clips like these.
 
 Only the app's own page can use the API: requests from other websites are refused. On the default address it also refuses any host name but this computer's.
+
+### Referee's watch
+
+**Settings → Referee's watch → On** shows each call on a watch or phone as soon as it is made. It is off until you turn it on. The device needs a web browser and the same Wi-Fi as the laptop; at a pitch, a phone's hotspot does. Scan the QR code, or type the address and the six-digit code, then tap the screen once. **Send a test** checks it before a match, and the header shows how many devices are connected. If nothing opens, allow Python through the laptop's firewall.
+
+This is a second small server (port 8788, or the next free one) that only gives out calls. The cameras, clips and buttons stay on the laptop. The connection isn't encrypted, so use a network you trust. **New code** cuts off every device with the old one.
+
+A web page stops when the screen sleeps, so set the screen to stay on. An app made for one watch can buzz with the screen off, and would read the same calls:
+
+```
+GET http://<laptop>:8788/calls?code=123456&after=0&wait=5
+
+{"rev": 1767221475001, "status": "watching",
+ "calls": [{"id": 1767221475001, "call": "goal", "title": "Point",
+            "confidence": 93, "practice": false, "age_s": 0.2}]}
+```
+
+Send the last `rev` back as `after`: the answer comes when something changes, or after `wait` seconds (25 at most). `calls` has the newest first, up to ten. `call` is `goal`, `wide`, `post`, `no_cross` (still in play), `no_call` (not seen well enough to say), `short` or `test`; `confidence` can be null; `practice` marks demos and tests. `status` is `watching`, `checking`, `paused` or `problem`. A wrong code gets 403, and ten in a minute get 429.
+
+| Watch | What an app needs |
+|---|---|
+| Wear OS (Samsung, Pixel) | Can ask the laptop directly over Wi-Fi |
+| Apple Watch | An iPhone app beside it that asks the laptop and passes calls on, as watch apps can't normally reach local addresses |
+| Garmin | A phone app beside it too: plain `http` only works to the phone itself |
 
 ### Using the cameras
 
@@ -78,7 +104,12 @@ The laptop's own camera and phones are skipped when picking; on a Mac each camer
 **Replay drawing:** every Call replay (Qt and web) shows a to-scale plan, elevation and end view beside the video. Key **V** hides it. Faint red shows the cameras: position, line of sight (dotted) and field of view (shaded).
 Ball radius is half `ball_diameter_m` (11 cm); post radius 1.5 cm, or 7.5 cm with `--gaa-goal` (also accepted by `python -m wreneye.web`).
 
+**Close-up, 3D or Measured:** the close-up shows the ball and the nearer post at their real size, with the gap between them. A pale band around the ball is how far off the measurement may be. **Auto** speed slows right down as the ball reaches the line. The plan view has the field at the top.
+
 **Point, post or wide:** a point needs the whole ball inside the posts. Wide needs the whole ball past the *outer* face of the post. Anything between is off the post.
+A ball that hits a post and comes back out is off the post too.
+
+**How the call is made** (`wreneye/flight_fit.py`): one flight, with gravity, drag, a little swerve and at most one bounce, is fitted to everything both cameras saw. The app then tries 400 flights within the doubt that's left. "Sure" is the share of them that agree with the call. When only one camera followed the ball, a call is made only if at least 97 in 100 agree. Otherwise it says **No call**, which isn't the same as "Still in play".
 
 The Qt shell (`python wreneye.py`) remains available as a fallback.
 

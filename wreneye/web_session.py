@@ -38,6 +38,7 @@ from wreneye.lens_capture import LensPictures, lens_difference
 from wreneye.local_cams import CameraPair, Clip, find_cameras
 from wreneye.motion_finder import MotionFinder
 from wreneye.ortho_view import build_scene
+from wreneye.referee import RefereeFeed
 from wreneye.settings import AppSettings, apply_settings, get_settings, resolve_goal_rig
 from wreneye import ui as ui_helpers
 from wreneye.app_common import should_open_instant_replay
@@ -64,6 +65,8 @@ REPLAY_TICK_S = 1.0 / 30.0
 MAX_DEMO_FRAMES = 400
 # Replays from the cameras keep this much either side of the ball
 REPLAY_PAD_S = 1.0
+# How slow the automatic speed goes at the line
+AUTO_SLOW = 0.125
 
 
 def rig_cameras(data: dict, clicks: plane.ClickState, s: AppSettings, wh: tuple[int, int]):
@@ -301,6 +304,8 @@ class WebSession:
         self._model_mtime = 0.0
         self._model_lock = threading.Lock()
 
+        self.referee = RefereeFeed()
+
         self._start_loop()
 
     # —— public state ——
@@ -368,6 +373,7 @@ class WebSession:
                 },
                 "board_detect": self._board_detect,
                 "has_frames": self._frame_l is not None and self._frame_r is not None,
+                "referee": self.referee.summary(),
             }
 
     def _align_step(self):
@@ -418,7 +424,26 @@ class WebSession:
             except Exception:  # noqa: BLE001
                 pass
 
+    def _referee_status(self) -> str:
+        cams = self._cams
+        if self.phase == "deciding":
+            return "checking"
+        if cams is None or not cams.armed:
+            return "paused"
+        if cams.problem:
+            return "problem"
+        return "checking" if self._checking else "watching"
+
+    def _tell_referee(self, result: EventResult, *, practice: bool = False) -> None:
+        # Not seen well enough to say: `call` is no_cross, but it isn't "still in play"
+        unsure = result.banner.strip().upper() == "NO CALL"
+        self.referee.publish(
+            "no_call" if unsure else result.call.value,
+            confidence=0.0 if unsure else result.confidence, practice=practice,
+        )
+
     def _push_state(self) -> None:
+        self.referee.set_status(self._referee_status())
         self._broadcast({"type": "state", "state": self.snapshot()})
 
     def get_jpegs(self) -> tuple[bytes, bytes]:
@@ -600,6 +625,7 @@ class WebSession:
     def shutdown(self) -> None:
         self._stop.set()
         self._replay_stop.set()
+        self.referee.stop(remember=False)
         self._stop_captures()
         if self._thread and self._thread.is_alive():
             self._thread.join(timeout=2.0)
@@ -757,6 +783,17 @@ class WebSession:
         self._push_frames()
         return i
 
+    def _replay_pace(self) -> float:
+        """Playing speed right now. 0 is automatic: quick, then slow through the crossing."""
+        if self.call.speed:
+            return max(0.125, float(self.call.speed))
+        mark = getattr(self._last_event, "mark_frame_i", None)
+        if mark is None:
+            return 0.5
+        # Seconds before (or after) the line, at the speed it happened
+        away = (int(self.call.frame_i) - int(mark)) / (self.call.clip_fps or TUNED_FPS)
+        return AUTO_SLOW if -0.15 <= away <= 0.08 else 0.5 if -0.6 <= away <= 0.3 else 1.0
+
     def _tick_replay(self) -> None:
         now = time.perf_counter()
         with self._lock:
@@ -764,7 +801,7 @@ class WebSession:
             if n == 0:
                 return
             prev_i = int(self.call.frame_i)
-            speed = max(0.125, float(self.call.speed or 1.0))
+            speed = self._replay_pace()
             if not self.call.playing:
                 self._replay_clock = None
             else:
@@ -909,6 +946,8 @@ class WebSession:
         if result is None or not should_open_instant_replay(result):
             LOG.info("No shot in that clip, still watching")
             return
+        # Before the replay opens, which may have to wait for an earlier one to be closed
+        self._tell_referee(result)
         # Write the video while the replay opens; it keeps its own list of pictures
         threading.Thread(
             target=self._save_event, args=(replace(result), clip.fps),
@@ -1042,7 +1081,7 @@ class WebSession:
         if job != self._watch_id:
             return
 
-        example = result is None or int(result.n_stereo or 0) < 1
+        example = result is None or (int(result.n_stereo or 0) < 1 and result.crossing_xyz is None)
         if result is None:
             ec = EventCall.GOAL
             for member in EventCall:
@@ -1082,6 +1121,7 @@ class WebSession:
             result.clip_fps = result.clip_fps or clip_fps
 
         detail = ui_helpers.explain_call(result.banner).meaning
+        self._tell_referee(result, practice=True)
         if not example:  # a call nobody made doesn't belong among the events
             threading.Thread(
                 target=self._save_event, args=(replace(result), result.clip_fps),
@@ -1402,7 +1442,7 @@ class WebSession:
                 frame_i=0,
                 frame_n=len(result.frames_l),
                 playing=True,
-                speed=0.5,
+                speed=0.0,  # automatic
                 metrics=metrics0
                 or ui_helpers.format_crossing_summary(
                     result.crossing_xyz,
@@ -1674,7 +1714,7 @@ class WebSession:
                 self.call.metrics = self._metrics_for_frame(self._last_event, self.call.frame_i)
                 refresh = True
             elif kind == "speed" and value is not None:
-                self.call.speed = float(np.clip(float(value), 0.125, 2.0))
+                self.call.speed = float(np.clip(float(value), 0.125, 2.0)) if float(value) else 0.0
                 self._replay_accum = 0.0
         if refresh:
             self._publish_replay_frame(force=True)

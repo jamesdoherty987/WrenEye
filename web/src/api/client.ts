@@ -77,6 +77,21 @@ export const putSettings = (updates: Record<string, unknown>) =>
     { updates },
   );
 
+export type RefereeInfo = {
+  on: boolean;
+  /** Watches and phones showing the calls right now. */
+  devices: number;
+  code: string;
+  /** Addresses on this computer's networks, the most likely one first. */
+  links: string[];
+  local_link: string;
+};
+
+export const getReferee = () => get<RefereeInfo>("/api/referee");
+export const setReferee = (on: boolean) => post<RefereeInfo>("/api/referee", { on });
+export const newRefereeCode = () => post<RefereeInfo>("/api/referee/code");
+export const testReferee = () => post<RefereeInfo>("/api/referee/test");
+
 export const getEvents = () => get<{ events: EventItem[] }>("/api/events").then((d) => d.events);
 export const getSaved = () => get<{ saved: EventItem[] }>("/api/saved").then((d) => d.saved);
 

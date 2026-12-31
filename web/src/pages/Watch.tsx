@@ -16,10 +16,11 @@ import { callInfo, normalizeCall } from "../callLabels";
 import { AlignGuide, CamPair, StalePosts } from "../components/AlignGuide";
 import { KeepSaveDialog } from "../components/KeepSaveDialog";
 import { OrthoPanel } from "../components/OrthoView";
-import { PlayButtons, Timeline, TransportBar } from "../components/Transport";
+import { Crossing } from "../components/tests/Crossing";
+import { PlayButtons, REPLAY_SPEEDS, Timeline, TransportBar } from "../components/Transport";
 import { Bug, Button, CallTag, Notice, Progress, Segmented, cx } from "../components/ui";
 import { useKeys } from "../lib/keys";
-import { gapAtLine, lastFrame, replay, useScene } from "../lib/replay";
+import { distance, gapAtLine, lastFrame, replay, useScene } from "../lib/replay";
 import { useRun, useToasts } from "../lib/toast";
 import type { CallState, DemoItem, OrthoScene, SessionState, TabId, Vec3 } from "../types";
 
@@ -28,6 +29,7 @@ const Scene3D = lazy(() => import("../components/Scene3D"));
 const HIDE_DRAWING = "wreneye_hide_drawing";
 const DRAWN = "wreneye_drawn_as";
 const DRAWN_AS = [
+  { id: "close", title: "Close-up", hint: "The ball at the post, to scale" },
   { id: "3d", title: "3D", hint: "Turn it around with the mouse" },
   { id: "flat", title: "Measured", hint: "Front, side and from above, to scale" },
 ] as const;
@@ -338,8 +340,8 @@ function Replay({ state, go }: { state: SessionState; go: (tab: TabId) => void }
     localStorage.setItem(HIDE_DRAWING, drawing ? "1" : "0");
     setDrawing(!drawing);
   };
-  const [drawnAs, pickDrawnAs] = useState(() => (localStorage.getItem(DRAWN) === "flat" ? "flat" : "3d"));
-  const setDrawnAs = (as: string) => {
+  const [drawnAs, pickDrawnAs] = useState(() => (DRAWN_AS.find((d) => d.id === localStorage.getItem(DRAWN))?.id ?? "3d"));
+  const setDrawnAs = (as: (typeof DRAWN_AS)[number]["id"]) => {
     localStorage.setItem(DRAWN, as);
     pickDrawnAs(as);
   };
@@ -396,7 +398,9 @@ function Replay({ state, go }: { state: SessionState; go: (tab: TabId) => void }
               <Readiness state={state} go={go} title="To measure shots, WrenEye needs" />
             ) : scene && drawing ? (
               <div className="min-h-0 flex-1">
-                {drawnAs === "flat" ? (
+                {drawnAs === "close" ? (
+                  <CloseUp scene={scene} color={info.hex} />
+                ) : drawnAs === "flat" ? (
                   <OrthoPanel scene={scene} frame={call.frame_i} color={info.hex} />
                 ) : (
                   <Suspense fallback={null}>
@@ -413,6 +417,7 @@ function Replay({ state, go }: { state: SessionState; go: (tab: TabId) => void }
         frame={call.frame_i}
         count={call.frame_n}
         speed={call.speed}
+        speeds={REPLAY_SPEEDS}
         onSpeed={(s) => replay.speed(s)}
         play={<PlayButtons playing={call.playing} onToggle={replay.toggle} onStep={replay.step} />}
         timeline={
@@ -473,7 +478,14 @@ function Verdict({ call, scene }: { call: CallState; scene: OrthoScene | null })
   const info = callInfo(call.banner || call.call);
   const pct = Math.round(call.confidence ?? 0);
   const key = normalizeCall(call.banner || call.call);
-  const gap = key === "no_cross" ? "" : gapAtLine(scene);
+  const gap = key === "no_cross" || key === "no_call" ? "" : gapAtLine(scene);
+  const cross = scene?.cross;
+  // Test rigs are small, so metres would say little there
+  const facts = [
+    cross?.speed_kmh ? `${cross.speed_kmh} km/h` : "",
+    cross?.y != null ? `${cross.y < 1 ? `${Math.round(cross.y * 100)} cm` : `${cross.y.toFixed(1)} m`} over the bar` : "",
+    cross?.doubt ? `measured to within ${distance(Math.max(0.01, cross.doubt))}` : "",
+  ].filter(Boolean);
   return (
     <section aria-label="Call" className="shrink-0 border-b border-ink-600 p-5">
       <div className="flex items-stretch gap-4" key={call.ortho_id}>
@@ -481,9 +493,10 @@ function Verdict({ call, scene }: { call: CallState; scene: OrthoScene | null })
         <div className="min-w-0 flex-1">
           <h1 className={cx("display wipe text-4xl xl:text-5xl", info.text)}>{info.title}</h1>
           <p className="mt-2 text-pretty text-base text-paper/80">
-            {info.meaning}
+            {key === "post" && scene?.hit_post && !cross ? "The ball came back off the post." : info.meaning}
             {gap ? <span className="block text-paper/60">{gap}</span> : null}
           </p>
+          {facts.length ? <p className="nums mt-1 text-[13px] text-paper/50">{facts.join(", ")}</p> : null}
         </div>
         {pct > 0 ? (
           <div className="shrink-0 text-right" title={call.confidence_note}>
@@ -499,6 +512,22 @@ function Verdict({ call, scene }: { call: CallState; scene: OrthoScene | null })
         </Notice>
       ) : null}
     </section>
+  );
+}
+
+/** The goal line at the nearer post, seen from behind the goal like the two cameras. */
+function CloseUp({ scene, color }: { scene: OrthoScene; color: string }) {
+  const { cross } = scene;
+  return (
+    <Crossing
+      goal={{ half: scene.half, postW: 2 * scene.post_r, ballR: scene.ball_r, top: scene.post_top }}
+      got={cross && cross.y != null ? [cross.x, cross.y, 0] : null}
+      doubt={cross?.doubt ?? null}
+      color={color}
+      from="behind"
+      empty={scene.hit_post ? "The ball came back off the post, so it never crossed the line." : "The ball wasn’t seen crossing the line."}
+      className="size-full min-h-[320px] bg-ink-950"
+    />
   );
 }
 

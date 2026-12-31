@@ -159,11 +159,16 @@ def build_scene(result: Any, *, baseline_m: float, gaa: bool) -> dict[str, Any]:
         # An image-only call has no height unless 3D saw the ball that frame
         y = None if from_image and at is None else round(hit[1], 4)
         mark = getattr(result, "mark_frame_i", None)
+        doubt = getattr(result, "cross_doubt_m", None)
+        speed = getattr(result, "speed_ms", None)
         cross = {
             "x": round(hit[0], 4),
             "y": y,
             "from_image": from_image,
             "frame": mark if mark is not None else fi,
+            # How far off it may be, sideways (19 times in 20), and how fast it went
+            "doubt": None if doubt is None else round(2.0 * float(doubt), 4),
+            "speed_kmh": None if speed is None else round(3.6 * float(speed)),
         }
         if y is not None and fi is not None:
             # Thread the trail through the ring: before this frame's sample if it
@@ -172,8 +177,12 @@ def build_scene(result: Any, *, baseline_m: float, gaa: bool) -> dict[str, Any]:
             i = sum(1 for q in trail if q[0] < k)
             trail.insert(i, [fi, cross["x"], y, 0.0])
         summary = _at_line(hit[0], half, post_r)
+    elif getattr(result, "hit_post", False):
+        summary = "Came back off the post"
     elif not seen:
         summary = "No 3D ball track"
+    elif getattr(result, "banner", "") == "NO CALL":
+        summary = "Not seen well enough to call"
 
     # Fit goal + path on the sheet; caps stop one bad 3D point shrinking it all
     pad = max(1.5 * _ball_radius(), 0.05 * width)
@@ -203,6 +212,7 @@ def build_scene(result: Any, *, baseline_m: float, gaa: bool) -> dict[str, Any]:
         "ball": ball,
         "trail": trail,
         "cross": cross,
+        "hit_post": bool(getattr(result, "hit_post", False)),
         "summary": summary,
         "cams": cams,
         "cams_at": _cams_at(cams),

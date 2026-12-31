@@ -1,6 +1,6 @@
 /** How each call is worded and coloured. Internal codes stay goal/wide/post/no_cross. */
 
-export type CallKey = "goal" | "wide" | "post" | "no_cross" | "no_ball" | "discard" | "short" | "other";
+export type CallKey = "goal" | "wide" | "post" | "no_cross" | "no_ball" | "discard" | "short" | "no_call" | "other";
 
 type CallInfo = { title: string; meaning: string; text: string; bg: string; /** For drawings */ hex: string };
 
@@ -48,6 +48,13 @@ const CALLS: Record<CallKey, CallInfo> = {
     bg: "bg-paper/60",
     hex: "#969c94",
   },
+  no_call: {
+    title: "No call",
+    meaning: "The cameras didn’t see enough of the ball to be sure.",
+    text: "text-paper/70",
+    bg: "bg-paper/60",
+    hex: "#969c94",
+  },
   other: { title: "Other", meaning: "", text: "text-paper/70", bg: "bg-paper/60", hex: "#969c94" },
 };
 
@@ -66,6 +73,7 @@ const ALIASES: Record<string, CallKey> = {
   empty: "no_ball",
   negative: "no_ball",
   too_short: "short",
+  nocall: "no_call",
 };
 
 export function normalizeCall(raw: string | null | undefined): CallKey | "" {

@@ -113,7 +113,8 @@ class OrthoView(QWidget):
             return QPointF(r.x() + (x - b["x0"]) * s, r.y() + (b["y1"] - y) * s)
         if view == "end":
             return QPointF(r.x() + (z - b["z0"]) * s, r.y() + (b["y1"] - y) * s)
-        return QPointF(r.x() + (x - b["x0"]) * s, r.y() + (z - b["z0"]) * s)
+        # Seen from above with the right post on the right, the field is at the top
+        return QPointF(r.x() + (x - b["x0"]) * s, r.y() + (b["z1"] - z) * s)
 
     # —— painting ——
     def paintEvent(self, _event) -> None:  # noqa: N802
