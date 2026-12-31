@@ -32,6 +32,8 @@ from wreneye.ball_circle import refine_track
 from wreneye.ball_kalman import BallKalman
 from wreneye.cam_orient import load_cam_orient, orient_side
 from wreneye.lens_calib import load_lens_calib
+from wreneye.motion_finder import ReadyBoxes
+from wreneye.one_camera import one_camera_call
 from wreneye.sky_motion import (
     SkyMotionDetector,
     box_overlaps_motion,
@@ -1611,12 +1613,16 @@ def decide_from_dets(
     bar_r: tuple[tuple[float, float], tuple[float, float]] | None = None,
     align_clicks: "plane.ClickState | None" = None,
     fps: float | None = None,
+    wh: tuple[int, int] | None = None,
 ) -> EventResult:
     """
     Decisive Call ⟺ green mark on both cams at the plane cross.
 
     Stereo Z=0 preferred; 2D yellow-line only if both cams see the ball and
     we can paint the mark on L and R. XYZ only on both-cam frames.
+
+    wh (picture size) lets a shot that one camera followed be called when it is
+    well clear of the posts (one_camera.py).
     """
     mouth_l = mouth_r = None
     if align_clicks is not None:
@@ -1858,6 +1864,26 @@ def decide_from_dets(
         from_2d_bar = False
         call_x_2d = None
 
+    lone = None
+    if final == EventCall.NO_CROSS and wh is not None:
+        ball_r = float(plane.BALL_RADIUS_M)
+        lone = one_camera_call(
+            [fd.det_l for fd in dets], [fd.det_r for fd in dets], P1, P2, pos_l, pos_r,
+            half=0.5 * call_baseline, post_w=float(plane.POST_WIDTH_M), radius=ball_r,
+            fps=float(fps or TUNED_FPS), wh=wh,
+        )
+    if lone is not None:
+        kind, shot = lone
+        final = _call_to_event(kind)
+        crossing = (shot.x, shot.y, 0.0)
+        at = (shot.x, shot.y, z_shift)
+        crossing_uv_l, crossing_uv_r = _project_xyz_uv(at, P1), _project_xyz_uv(at, P2)
+        crossing_frame_i = mark_frame_i = int(min(len(dets) - 1, math.ceil(shot.frame)))
+        for i, p in shot.path.items():
+            frame_xyz[i] = p
+            world_xyz[i] = (p[0], p[1], p[2] + z_shift)
+        note += f"; {'right' if shot.side else 'left'} camera alone X={shot.x:+.2f}±{shot.sigma:.2f} {kind}"
+
     path = [p for p in frame_xyz if p is not None]
     if (
         crossing is not None
@@ -1880,6 +1906,12 @@ def decide_from_dets(
         cross_i_b=cross_i_b,
         aligned=align_clicks is not None and align_clicks.both_posts_ready(),
     )
+    if lone is not None:
+        shot = lone[1]
+        half = 0.5 * call_baseline
+        gap = half - abs(shot.x) if lone[0] == "goal" else abs(shot.x) - half
+        conf = round(float(np.clip(40.0 + 4.0 * gap / max(shot.sigma, 0.02), 40.0, 65.0)))
+        conf_note = "seen by one camera"
     note = f"{note}; conf {conf:.0f}% ({conf_note})"
 
     return EventResult(
@@ -3359,6 +3391,7 @@ def track_clip_quality(
     require_stereo: bool | None = None,
     on_progress=None,
     fps: float | None = None,
+    finder=None,
 ) -> tuple[list[FrameDet], dict]:
     """
     Full-quality ball track over a finished clip (recording / replay / decide).
@@ -3370,6 +3403,7 @@ def track_clip_quality(
     unless require_stereo=False (stacked / looking-up goals).
 
     on_progress(i, n) → False aborts early (Quit during retrack).
+    finder (motion_finder.MotionFinder) gives the boxes instead of the model.
     """
     n = min(len(frames_l), len(frames_r))
     if n < 1:
@@ -3378,7 +3412,7 @@ def track_clip_quality(
     pace = _pace(fps)
     imgsz = max(640, int(imgsz))
     soft_conf = max(OFFLINE_SOFT_CONF, min(float(conf), 0.12))
-    yolo_device = plane.resolve_yolo_device(device)
+    yolo_device = plane.resolve_yolo_device(device) if finder is None else None
     have_geom = (
         P1 is not None and P2 is not None
         and pos_l is not None and pos_r is not None
@@ -3443,16 +3477,20 @@ def track_clip_quality(
         moves_l, moves_r = pool.map(
             _movement, (motion_l, motion_r), (frames_l, frames_r),
         )
-    full_yolo = _FullFrameYolo(
-        model, frames_l, frames_r,
-        _frames_near_motion(moves_l, moves_r, round(MOTION_PAD_FRAMES * pace)),
-        soft_conf=soft_conf, ball_classes=ball_classes, imgsz=imgsz, device=yolo_device,
-    )
-
-    roi_yolo = _RoiYolo(
-        model, (frames_l, frames_r), (moves_l, moves_r),
-        conf=soft_conf, ball_classes=ball_classes, device=yolo_device,
-    )
+    if finder is not None:
+        if have_geom:
+            finder.keep_ball(P1, P2, pos_l, pos_r, float(plane.BALL_RADIUS_M))
+        full_yolo = roi_yolo = ReadyBoxes(finder)
+    else:
+        full_yolo = _FullFrameYolo(
+            model, frames_l, frames_r,
+            _frames_near_motion(moves_l, moves_r, round(MOTION_PAD_FRAMES * pace)),
+            soft_conf=soft_conf, ball_classes=ball_classes, imgsz=imgsz, device=yolo_device,
+        )
+        roi_yolo = _RoiYolo(
+            model, (frames_l, frames_r), (moves_l, moves_r),
+            conf=soft_conf, ball_classes=ball_classes, device=yolo_device,
+        )
 
     for frame_i_prog in range(n):
         view_l, view_r = frames_l[frame_i_prog], frames_r[frame_i_prog]
@@ -3588,6 +3626,16 @@ def track_clip_quality(
         if last_det_l is not None and last_det_r is not None:
             hits_both += 1
         dets.append(FrameDet(det_l=last_det_l, det_r=last_det_r))
+
+    if finder is not None:
+        # It looked at every mover already, so a box it didn't give isn't the ball
+        def given(side: int, i: int, det):
+            near = det is not None and any(
+                math.hypot(b[0] - det[0], b[1] - det[1]) < 12 for b in finder.boxes(side, i)
+            )
+            return det if near else None
+
+        dets = [FrameDet(given(0, i, fd.det_l), given(1, i, fd.det_r)) for i, fd in enumerate(dets)]
 
     _clear_exit_freeze_boxes(dets)
 

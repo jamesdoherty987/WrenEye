@@ -7,13 +7,14 @@ cameras stand where the app expects them on a 6.5 m goal: clamped to the posts a
 the crossbar, 5 cm behind the line, looking up and across at the far post.
 
   pip install bpy opencv-python-headless      # its own environment, not the app's
-  python tools/render_pitch_demo.py --shot point          # samples/demo_pitch_point
-  python tools/render_pitch_demo.py --shot all --view wide --out /tmp/wide
-  python tools/render_pitch_demo.py --shot wide --still /tmp/look.png --view wide
+  python tools/render_pitch_demo.py                       # every test shot still missing
+  python tools/render_pitch_demo.py high_18 --again       # one again
+  python tools/render_pitch_demo.py point wide            # clips for the demo list
+  python tools/render_pitch_demo.py in_by_4 --look night --still /tmp/look.png
 
-The posts in each folder's plane.json are worked out from the camera positions.
-Coordinates below are Blender's: x right, y up the field, z height. The app's
-X, Y, Z are x, z − LENS_H, y.
+The shots, light and places are in pitch_shots.py. Where the ball goes is worked
+out there, bounces included. Coordinates are Blender's: x right, y up the field,
+z height. The app's X, Y, Z are x, z − LENS_H, y.
 """
 
 from __future__ import annotations
@@ -24,7 +25,7 @@ import math
 import subprocess
 import sys
 import tempfile
-from dataclasses import dataclass
+import time
 from pathlib import Path
 
 import bpy
@@ -32,76 +33,23 @@ import cv2
 import numpy as np
 from mathutils import Euler, Matrix, Vector
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from pitch_shots import (  # noqa: E402
+    BALL_R, BAR_H, DEMOS, FPS, HALF, LENS_H, LOOKS, POST_R, POST_TOP, POST_X, STOP_NET_Y, TESTS,
+    Flight, Look, Shot, app_xyz, clip_times, fly,
+)
+
 ROOT = Path(__file__).resolve().parents[1]
 
-# ── The goal and the cameras (must match the app's GAA settings) ─────────────
-HALF = 3.25             # inner face of each post from the middle
-POST_R = 0.075
-POST_X = HALF + POST_R
-POST_TOP = 11.0         # club posts are usually taller than the 7 m minimum
-BAR_H = 2.5
-LENS_H = 2.62           # just above the bar; the app's Y = 0
+# ── The cameras (must match the app's GAA settings) ──────────────────────────
 BEHIND = 0.05
 TILT = 62.0
 W, H = 800, 1280        # as the app shows it; stored sideways like the camera sends it
 FX = (W / 2) / math.tan(math.radians(47.3 / 2))
-FPS = 60.0
-CLIP_S = 3.4
-CROSS_S = 1.9           # when the ball reaches the line in the rig clips
-EXPOSURE_S = 1 / 500
-
-BALL_R = 0.11
-G = 9.81
-SUN_EL, SUN_AZ = 40.0, 38.0   # azimuth from up-the-field towards the right post
-STOP_NET_Y = -9.0
-
-WIDE_W, WIDE_H, WIDE_FPS = 1280, 720, 30.0
-EXPOSURE_EV = 0.4
-
-
-@dataclass(frozen=True)
-class Shot:
-    call: str
-    x: float            # where the centre of the ball crosses, metres from the middle
-    height: float       # and how far above the crossbar cameras
-    from_x: float       # where it was kicked
-    from_y: float
-    speed: float        # towards the goal, m/s
-    about: str
-
-
-SHOTS = {
-    "point": Shot("goal", -0.90, 4.6, 7.0, 33.0, 17.0, "between the posts"),
-    "point_2": Shot("goal", 2.95, 4.0, -9.0, 30.0, 18.0, "just inside the right post"),
-    "wide": Shot("wide", -3.85, 9.3, 7.8, 33.0, 17.0, "outside the left post, above its top"),
-    "post": Shot("post", 3.325, 8.95, -6.0, 31.0, 16.0, "straight over the top of the right post"),
-}
-
-
-# ── Ball flight ──────────────────────────────────────────────────────────────
-def flight(shot: Shot, t: float) -> tuple[Vector, float]:
-    """Centre of the ball `t` seconds from crossing the line, and seconds since the kick."""
-    t_cross = shot.from_y / shot.speed
-    z_cross = shot.height + LENS_H
-    vx = (shot.x - shot.from_x) / t_cross
-    vz = (z_cross - BALL_R + 0.5 * G * t_cross**2) / t_cross
-    s = max(t + t_cross, 0.0)
-    y = shot.from_y - shot.speed * s
-    if y > STOP_NET_Y + BALL_R:
-        z = BALL_R + vz * s - 0.5 * G * s * s
-        return Vector((shot.from_x + vx * s, y, z)), s
-    # Into the ball-stop net: it kills the shot, and the ball drops down it
-    s_net = (shot.from_y - STOP_NET_Y - BALL_R) / shot.speed
-    p = np.array([shot.from_x + vx * s_net, STOP_NET_Y + BALL_R, BALL_R + vz * s_net - 0.5 * G * s_net**2])
-    v = np.array([vx * 0.15, 0.9, (vz - G * s_net) * 0.25])
-    dt = 1 / 480
-    for _ in range(int((s - s_net) / dt)):
-        v[2] -= G * dt
-        p += v * dt
-        if p[2] < BALL_R and v[2] < 0:
-            p[2] = BALL_R
-            v *= (0.7, 0.7, -0.5)
-    return Vector(p), s
+CLIP_S = 3.4            # length of a demo clip
+CROSS_S = 1.9           # and when the ball reaches the line in it
+WIDE_W, WIDE_H = 1280, 720
+CAM_VIEW_W = 450        # each goal camera, upright, in view.mp4
 
 
 # ── Materials ────────────────────────────────────────────────────────────────
@@ -395,22 +343,32 @@ def grass_blades(cx, cy, mat):
     add_mesh("blades", v, np.arange(3 * n).reshape(-1, 3), mat)
 
 
-def sky(world):
+def sky(world, look: Look):
     world.use_nodes = True
     n = Nodes(world.node_tree)
     bg = world.node_tree.nodes["Background"]
-    tex = n.new("ShaderNodeTexSky", sky_type="MULTIPLE_SCATTERING", sun_disc=False)
-    tex.sun_elevation = math.radians(SUN_EL)
-    tex.sun_rotation = math.radians(SUN_AZ)
     direction = n.new("ShaderNodeTexCoord").outputs["Generated"]
     sep = n.new("ShaderNodeSeparateXYZ")
     n.link(direction, sep.inputs[0])
+    if look.flat_sky:
+        # An even sky, lighter towards the horizon
+        up = n.math("POWER", n.math("SUBTRACT", 1.0, n.math("MAXIMUM", sep.outputs[2], 0.0)), 3.0)
+        base = n.mix(up, tuple(0.85 * c for c in look.flat_sky), tuple(1.5 * c for c in look.flat_sky))
+        light, dark = tuple(1.35 * c for c in look.flat_sky), 0.45
+        strength = 1.0
+    else:
+        tex = n.new("ShaderNodeTexSky", sky_type="MULTIPLE_SCATTERING", sun_disc=look.sun_in_shot)
+        tex.sun_elevation = math.radians(look.sun[0])
+        tex.sun_rotation = math.radians(look.sun[1])
+        tex.sun_size = math.radians(1.2)
+        tex.sun_intensity = 0.03
+        base, light, dark, strength = tex.outputs[0], look.cloud_color, 0.52, look.sky
     # Flat cloud layer: look-direction carried out to a plane overhead
     z = n.math("MAXIMUM", n.math("ADD", sep.outputs[2], 0.10), 0.03)
     uv = n.new("ShaderNodeCombineXYZ")
     n.link(n.math("DIVIDE", sep.outputs[0], z), uv.inputs[0])
     n.link(n.math("DIVIDE", sep.outputs[1], z), uv.inputs[1])
-    uv.inputs[2].default_value = 3.7
+    uv.inputs[2].default_value = 3.7 + 5.0 * list(LOOKS.values()).index(look)
     warp = n.new("ShaderNodeVectorMath", operation="ADD")
     w = n.new("ShaderNodeTexNoise")
     n.link(uv.outputs[0], w.inputs["Vector"])
@@ -421,24 +379,94 @@ def sky(world):
     n.link(uv.outputs[0], warp.inputs[0])
     n.link(scaled.outputs[0], warp.inputs[1])
     shape = n.noise(warp.outputs[0], 1.35, 12, 0.56)
-    cover = n.ramp(shape, (0.47, (0,) * 3), (0.66, (1,) * 3))
+    lo, hi = look.clouds
+    cover = n.ramp(shape, (lo, (0,) * 3), (hi, (1,) * 3))
     # Thick parts are greyer underneath
-    shade = n.ramp(shape, (0.52, (1.0, 1.0, 1.0)), (0.78, (0.52, 0.55, 0.60)))
-    cloud = n.mix(1.0, shade, (7.6, 7.6, 7.7), "MULTIPLY")
-    n.link(n.mix(cover, tex.outputs[0], cloud), bg.inputs[0])
-    bg.inputs[1].default_value = 0.16
+    shade = n.ramp(shape, (min(lo + 0.05, 0.98), (1.0, 1.0, 1.0)), (min(hi + 0.12, 0.99), (dark, dark * 1.05, dark * 1.12)))
+    n.link(n.mix(cover, base, n.mix(1.0, shade, light, "MULTIPLY")), bg.inputs[0])
+    bg.inputs[1].default_value = strength
 
 
-def build_scene():
+def stand(at, facing, length, rows, roof, seats, concrete, steel, people):
+    """Terraced seats with a crowd and a roof. `at` is the middle of the front row."""
+    at, back = Vector(at), -Vector(facing).normalized()
+    along = Vector((-back.y, back.x, 0))
+    place = lambda a, d, z: at + along * a + back * d + Vector((0, 0, z))
+    rng = np.random.default_rng(int(abs(at.x) + abs(at.y)))
+    depth, rise, base = 0.85, 0.48, 1.4
+    v, f = [], []
+    for i in range(rows):
+        z, d = base + i * rise, i * depth
+        k = len(v)
+        v += [place(-length / 2, d, z - rise if i else 0), place(length / 2, d, z - rise if i else 0), place(length / 2, d, z),
+              place(-length / 2, d, z), place(length / 2, d + depth, z), place(-length / 2, d + depth, z)]
+        f += [(k, k + 1, k + 2, k + 3), (k + 3, k + 2, k + 4, k + 5)]
+    add_mesh("terrace", v, f, concrete)
+    v, f, mats = [], [], []
+    for i in range(rows):
+        for a in np.arange(-length / 2 + 0.4, length / 2 - 0.3, 0.62):
+            who = rng.random() < 0.72
+            z, d = base + i * rise, i * depth + 0.3
+            tall, lean = rng.uniform(0.62, 0.80), rng.uniform(-0.06, 0.06)
+            parts = [(0.22, 0.0, 0.42, 0.16, 0)]                # the seat
+            if who:                                             # shoulders narrower than hips, then a head
+                parts = [(0.20, 0.0, tall, 0.13, int(rng.integers(2, len(people) + 1))), (0.085, tall + 0.03, tall + 0.27, 0.09, 1)]
+            for w, lo, hi, deep, mat in parts:
+                k, top = len(v), 0.72 if hi - lo > 0.5 else 1.0
+                v += [place(a + lean * (lo > 0) + sx * w * (top if z1 == hi else 1), d + sd * deep, z + z1)
+                      for z1 in (lo, hi) for sx, sd in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+                f += [(k, k + 1, k + 5, k + 4), (k + 4, k + 5, k + 6, k + 7), (k + 1, k + 2, k + 6, k + 5), (k + 3, k, k + 4, k + 7)]
+                mats += [mat] * 4
+    ob = add_mesh("crowd", v, f, [seats, *people])
+    ob.data.polygons.foreach_set("material_index", mats)
+    if roof:
+        top, d1 = base + rows * rise + 5.5, rows * depth + 1
+        back_wall = [place(-length / 2, d1, 0), place(length / 2, d1, 0), place(length / 2, d1, top), place(-length / 2, d1, top)]
+        add_mesh("back", back_wall, [(0, 1, 2, 3)], concrete)
+        slab = [place(a, d, top + (1.6 if d < 0 else 0) + t) for t in (0, 0.35) for a, d in ((-length / 2, -2.0), (length / 2, -2.0), (length / 2, d1), (-length / 2, d1))]
+        add_mesh("roof", slab, [(0, 3, 2, 1), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)], steel)
+        for a in np.linspace(-length / 2, length / 2, max(3, round(length / 9))):
+            tube(place(a, d1 - 1.5, 0), place(a, d1 - 1.5, top), 0.16, steel, n=12)
+            tube(place(a, d1 - 1.5, top - 3.0), place(a, -1.6, top + 1.4), 0.09, steel, n=8)
+
+
+def houses(rng, brick, slate, glass):
+    """Two rows of gabled houses, flats, and a church spire on the end line."""
+    for x0, x1, y in ((-72, 72, -27), (-80, 80, -44)):
+        x = x0
+        while x < x1:
+            w, h, d = rng.uniform(7, 10), rng.uniform(5.2, 6.6), 8
+            m = brick[int(rng.integers(len(brick)))]
+            box((x, y - d, 0), (x + w, y, h), m)
+            r = h + rng.uniform(2.4, 3.2)
+            v = [(x - 0.2, y + 0.3, h), (x + w + 0.2, y + 0.3, h), (x + w + 0.2, y - d - 0.3, h), (x - 0.2, y - d - 0.3, h),
+                 (x - 0.2, y - d / 2, r), (x + w + 0.2, y - d / 2, r)]
+            add_mesh("gable", v, [(0, 1, 5, 4), (2, 3, 4, 5), (1, 2, 5), (3, 0, 4)], slate)
+            box((x + 0.8, y - d / 2 - 0.4, r - 1.2), (x + 1.7, y - d / 2 + 0.4, r + 0.9), m)
+            for wx in (0.22, 0.68):
+                for wz in (1.0, 3.6):
+                    box((x + wx * w - 0.55, y, wz), (x + wx * w + 0.55, y + 0.05, wz + 1.2), glass)
+            x += w + rng.choice([0.0, 0.0, 2.5])
+    stone = brick[0]
+    box((40, 2.5, 0), (46, 8.5, 19), stone)
+    add_mesh("spire", [(39.7, 2.2, 19), (46.3, 2.2, 19), (46.3, 8.8, 19), (39.7, 8.8, 19), (43, 5.5, 39)],
+             [(0, 1, 4), (1, 2, 4), (2, 3, 4), (3, 0, 4)], slate)
+    box((-54, -9, 0), (-42, 9, 27), brick[1])
+    for z in np.arange(1.5, 26, 3.0):
+        for y in np.arange(-7.6, 8, 2.6):
+            box((-42.0, y - 0.7, z), (-41.95, y + 0.7, z + 1.4), glass)
+
+
+def build_scene(look: Look):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     sc = bpy.context.scene
     sc.world = bpy.data.worlds.new("sky")
-    sky(sc.world)
+    sky(sc.world, look)
     sun = bpy.data.objects.new("sun", bpy.data.lights.new("sun", "SUN"))
-    sun.data.energy = 3.6
-    sun.data.angle = math.radians(0.6)
-    sun.data.color = (1.0, 0.95, 0.87)
-    el, az = math.radians(SUN_EL), math.radians(SUN_AZ)
+    sun.data.energy = look.sun_power
+    sun.data.angle = math.radians(25 if look.flat_sky else 0.6)
+    sun.data.color = look.sun_color
+    el, az = (math.radians(v) for v in look.sun)
     to_sun = Vector((math.sin(az) * math.cos(el), math.cos(az) * math.cos(el), math.sin(el)))
     sun.rotation_euler = to_sun.to_track_quat("Z", "Y").to_euler()
     bpy.context.collection.objects.link(sun)
@@ -492,7 +520,19 @@ def build_scene():
         tube((s * 50, -11, 1.05), (s * 50, 90, 1.05), 0.025, white, n=12)
 
     # Floodlights at both ends of the goal line
-    lamp = material("lamp", (0.75, 0.78, 0.8), 0.15, Metallic=0.6)
+    lamp = material("lamp", (0.75, 0.78, 0.8), 0.15, Metallic=0.0 if look.lights else 0.6,
+                    Emission_Color=(1.0, 0.96, 0.88, 1), Emission_Strength=60.0 * look.lights)
+    if look.lights:
+        for lx, ly in ((-37, 3), (37, 3), (-46, 62), (46, 62), (-30, -24), (30, -24)):
+            data = bpy.data.lights.new("flood", "SPOT")
+            data.energy = 60000 * look.lights
+            data.spot_size, data.spot_blend = math.radians(100), 0.6
+            data.shadow_soft_size = 0.8
+            data.color = (1.0, 0.96, 0.89)
+            ob = bpy.data.objects.new("flood", data)
+            ob.location = (lx, ly, 23.0)
+            ob.rotation_euler = (ob.location - Vector((0, 14, 6))).to_track_quat("Z", "Y").to_euler()
+            bpy.context.collection.objects.link(ob)
     for s in (-1, 1):
         px, py = s * 37, 3.0
         tube((px, py, 0), (px, py, 24), 0.24, steel, r2=0.13)
@@ -507,13 +547,28 @@ def build_scene():
                 face.location = ob.location - Vector((s * 0.13, 0, 0.07))
                 face.rotation_euler = ob.rotation_euler
 
-    # Little stand on the left
-    for i in range(7):
-        box((-58 - i * 0.8, 18, 0), (-57.2 - i * 0.8, 62, 0.45 * (i + 1)), concrete)
-    for py in np.linspace(18, 62, 9):
-        tube((-62.5, py, 0), (-62.5, py, 7.2), 0.10, green)
-    roof = sheet([(-55.5, 17, 7.6), (-55.5, 63, 7.6), (-64, 63, 6.6), (-64, 17, 6.6)], green)
-    roof.name = "roof"
+    stadium, town = look.place == "stadium", look.place == "town"
+    if stadium:
+        rng = np.random.default_rng(2)
+        seats = material("seats", (0.015, 0.06, 0.20), 0.6)
+        people = [material(f"shirt{i}", c, 0.8) for i, c in enumerate((
+            (0.42, 0.25, 0.17), (0.38, 0.38, 0.37), (0.28, 0.03, 0.03), (0.02, 0.10, 0.04), (0.36, 0.26, 0.05), (0.025, 0.035, 0.10),
+            (0.05, 0.045, 0.045), (0.12, 0.12, 0.13), (0.03, 0.03, 0.035)))]
+        roof = material("roof", (0.50, 0.52, 0.54), 0.5)
+        stand((0, -17, 0), (0, 1, 0), 84, 22, True, seats, concrete, roof, people)
+        stand((-50, 30, 0), (1, 0, 0), 92, 30, True, seats, concrete, roof, people)
+        stand((50, 30, 0), (-1, 0, 0), 92, 30, True, seats, concrete, roof, people)
+    elif town:
+        houses(np.random.default_rng(5),
+               [material("stone", (0.30, 0.28, 0.25), 0.9), material("render", (0.52, 0.49, 0.42), 0.9), material("brick", (0.26, 0.10, 0.06), 0.9)],
+               material("slate", (0.06, 0.065, 0.075), 0.7),
+               material("glass", (0.05, 0.06, 0.07), 0.1, Emission_Color=(1.0, 0.75, 0.4, 1), Emission_Strength=0.25))
+    elif look.place == "club":
+        for i in range(7):
+            box((-58 - i * 0.8, 18, 0), (-57.2 - i * 0.8, 62, 0.45 * (i + 1)), concrete)
+        for py in np.linspace(18, 62, 9):
+            tube((-62.5, py, 0), (-62.5, py, 7.2), 0.10, green)
+        sheet([(-55.5, 17, 7.6), (-55.5, 63, 7.6), (-64, 63, 6.6), (-64, 17, 6.6)], green)
 
     # Trees
     bark = material("bark", (0.10, 0.075, 0.05), 0.95)
@@ -521,7 +576,7 @@ def build_scene():
         leaf_material("ash", (0.035, 0.085, 0.015), (0.085, 0.165, 0.030)),
         leaf_material("sycamore", (0.022, 0.060, 0.012), (0.060, 0.120, 0.022)),
     ]
-    kinds = [tree_mesh(i, leaves[i % 2], bark) for i in range(5)]
+    kinds = [] if look.place in ("stadium", "open") else [tree_mesh(i, leaves[i % 2], bark) for i in range(5)]
     rng = np.random.default_rng(7)
     spots = [(px + rng.uniform(-2, 2), rng.uniform(-30, -23), rng.uniform(0.75, 1.2)) for px in np.arange(-85, 86, 6.0)]
     spots += [(px + rng.uniform(-3, 3), rng.uniform(-46, -36), rng.uniform(1.0, 1.45)) for px in np.arange(-100, 101, 8.0)]
@@ -529,9 +584,13 @@ def build_scene():
         spots += [(s * rng.uniform(68, 78), py + rng.uniform(-2, 2), rng.uniform(0.8, 1.3)) for py in np.arange(-22, 110, 7.0)]
     # Big ones by the end line: these are what the goal cameras see low in the frame
     spots += [(27, -13, 1.45), (35, -16, 1.5), (-27, -13, 1.45), (-54, 13, 1.7), (54, 14, 1.7)]
+    if stadium or look.place == "open":
+        spots = []
+    elif town:  # a few in the gardens
+        spots = [(px, -23.5, rng.uniform(0.35, 0.55)) for px in np.arange(-60, 61, 17.0)]
     # Hedge, and hills far off
     hedge = hedge_mesh(leaves[1])
-    for px in np.arange(-96, 97, 8.0):
+    for px in [] if stadium else np.arange(-96, 97, 8.0):
         ob = bpy.data.objects.new("hedge", hedge)
         ob.location = (px, -20 + rng.uniform(-0.3, 0.3), 0)
         ob.scale = (rng.choice([-1, 1]), 1, rng.uniform(0.9, 1.15))
@@ -548,6 +607,17 @@ def build_scene():
         ob.scale = (k * rng.uniform(0.9, 1.15), k * rng.uniform(0.9, 1.15), k)
         bpy.context.collection.objects.link(ob)
 
+    if look.mist:
+        air = bpy.data.materials.new("mist")
+        air.use_nodes = True
+        t = air.node_tree
+        vol = t.nodes.new("ShaderNodeVolumeScatter")
+        vol.inputs["Density"].default_value = look.mist
+        vol.inputs["Color"].default_value = (0.95, 0.96, 1.0, 1)
+        t.links.new(vol.outputs[0], t.nodes["Material Output"].inputs["Volume"])
+        t.nodes.remove(t.nodes["Principled BSDF"])
+        box((-250, -250, -0.5), (250, 250, 45), air)
+
     # Ball
     bpy.ops.mesh.primitive_uv_sphere_add(segments=96, ring_count=48, radius=BALL_R)
     ball = bpy.context.object
@@ -562,7 +632,8 @@ def build_scene():
     n.link(tex.outputs[0], bump.inputs["Height"])
     n.link(bump.outputs[0], b.inputs["Normal"])
     ball.data.materials.append(leather)
-    return ball, to_sun, leaves[0]
+    grass_blades(*WIDE_AT[:2], leaves[0])
+    return ball, to_sun
 
 
 # ── Cameras ──────────────────────────────────────────────────────────────────
@@ -574,10 +645,14 @@ def rig_camera(side: str):
     return add_camera(Vector((s * HALF, -BEHIND, LENS_H)), fwd, right, FX, W, H)
 
 
-def wide_camera():
-    at, to = Vector((-7.5, 25.0, 1.75)), Vector((0.3, 0, 5.9))
+WIDE_AT = (-7.5, 25.0, 1.75)
+
+
+def wide_camera(high: bool):
+    """From the pitch. Tipped back and zoomed out for the very high ones."""
+    at, to = Vector(WIDE_AT), Vector((0.3, 0, 11.0 if high else 5.9))
     fwd = (to - at).normalized()
-    return add_camera(at, fwd, fwd.cross(Vector((0, 0, 1))).normalized(), 1080.0, WIDE_W, WIDE_H)
+    return add_camera(at, fwd, fwd.cross(Vector((0, 0, 1))).normalized(), 640.0 if high else 1080.0, WIDE_W, WIDE_H)
 
 
 def add_camera(at, fwd, right, f, w, h):
@@ -598,6 +673,10 @@ def add_camera(at, fwd, right, f, w, h):
         z = q.dot(fwd)
         return (w / 2 + f * q.dot(right) / z, h / 2 - f * q.dot(up) / z, z) if z > 0.02 else None
 
+    # The same camera for the app: 3×4, from its X, Y, Z to pixels
+    rows = np.array([right, -up, fwd]) @ np.array([[1, 0, 0], [0, 0, 1], [0, 1, 0]])
+    t = rows @ -np.array([at.x, at.z - LENS_H, at.y])
+    project.P = np.array([[f, 0, w / 2], [0, f, h / 2], [0, 0, 1]]) @ np.column_stack([rows, t])
     return cam, project
 
 
@@ -651,17 +730,16 @@ class Studio:
         return (x0, y0, x1, y1) if x1 - x0 > 3 and y1 - y0 > 3 else None
 
 
-def keyframe_ball(ball, shot, times, fps):
+def keyframe_ball(ball, flight: Flight, times, shutter):
     sc = bpy.context.scene
-    sc.render.fps = round(fps)
+    sc.render.fps = round(FPS)
     sc.render.use_motion_blur = True
-    sc.render.motion_blur_shutter = EXPOSURE_S * fps
+    sc.render.motion_blur_shutter = shutter * FPS
     ball.animation_data_clear()
     ball.rotation_mode = "XYZ"
     for i, t in enumerate(times):
-        p, s = flight(shot, t)
-        ball.location = p
-        ball.rotation_euler = (min(s, 2.6) * 21.0, 0.4, 0.7)  # backspin
+        ball.location = flight.at(t)
+        ball.rotation_euler = (min(max(t, 0), 2.6) * 21.0, 0.4, 0.7)  # backspin
         ball.keyframe_insert("location", frame=i)
         ball.keyframe_insert("rotation_euler", frame=i)
     for layer in ball.animation_data.action.layers:
@@ -672,54 +750,94 @@ def keyframe_ball(ball, shot, times, fps):
                         k.interpolation = "LINEAR"
 
 
-def camera_look(img, rng, color):
+def draw_birds(img, project, n, i, w):
+    """Dark flapping birds crossing behind the goal. The same ones in every view."""
+    rng = np.random.default_rng(11)
+    for _ in range(n):
+        start = Vector((rng.uniform(-14, 14), rng.uniform(-9, 9), rng.uniform(13, 30)))
+        v = Vector((rng.uniform(4, 9) * rng.choice([-1, 1]), rng.uniform(-6, 6), rng.uniform(-0.8, 1.2)))
+        phase, span = rng.uniform(0, 6), rng.uniform(0.28, 0.5)
+        at = start + v * (i / FPS - 1.0)
+        side = v.cross(Vector((0, 0, 1))).normalized()
+        flap = 0.75 * math.sin(phase + i * 0.55)
+        ahead = v.normalized()
+        pts = [at + ahead * 0.22, at + side * span + Vector((0, 0, flap * span)), at - ahead * 0.05,
+               at - side * span + Vector((0, 0, flap * span)), at - ahead * 0.26]
+        uv = [project(p) for p in (pts[0], pts[1], pts[2], pts[4], pts[2], pts[3])]
+        if all(uv) and all(-50 < q[0] < w + 50 for q in uv):
+            poly = np.array([[round(q[0] * 16), round(q[1] * 16)] for q in uv], np.int32)
+            cv2.fillPoly(img, [poly], (38, 36, 34), cv2.LINE_AA, 4)
+
+
+def draw_rain(img, rng):
+    h, w = img.shape[:2]
+    layer = np.zeros((h, w), np.uint8)
+    for _ in range(int(w * h / 5200)):
+        x, y, n = rng.uniform(0, w), rng.uniform(-60, h), rng.uniform(10, 42)
+        cv2.line(layer, (int(x), int(y)), (int(x - n * 0.10), int(y + n)), int(rng.uniform(18, 70)), 1, cv2.LINE_AA)
+    return cv2.add(img, cv2.merge([layer] * 3))
+
+
+def bloom(img, amount):
+    """Glow round anything burnt out: the sun, floodlights."""
+    hot = cv2.GaussianBlur(np.where(img.min(2, keepdims=True) > 243, img, 0).astype(np.float32), (0, 0), 26)
+    return np.clip(img + amount * hot, 0, 255).astype(np.uint8)
+
+
+def camera_look(img, rng, look: Look, shot: Shot, i: int, color: bool):
     """What the goal cameras send: black and white, a little soft, a little noisy."""
+    if shot.wobble:
+        a = i / FPS * 2 * math.pi
+        dx = shot.wobble * (math.sin(1.9 * a) + 0.5 * math.sin(5.3 * a + 1))
+        dy = shot.wobble * 0.5 * math.sin(2.7 * a + 2)
+        img = cv2.warpAffine(img, np.float32([[1, 0, dx], [0, 1, dy]]), (W, H), borderMode=cv2.BORDER_REPLICATE)
     g = (img if color else cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)).astype(np.float32)
     g = cv2.GaussianBlur(g, (0, 0), 0.6)
-    g += rng.normal(0, 1.0, g.shape).astype(np.float32) * (1.0 + g / 170)
+    g *= 1 + shot.flicker * math.sin(i * 2 * math.pi * 0.37)
+    g += rng.normal(0, look.noise, g.shape).astype(np.float32) * (1.0 + g / 170)
     g = np.clip(g, 0, 255).astype(np.uint8)
     return g if color else cv2.cvtColor(g, cv2.COLOR_GRAY2BGR)
 
 
-def encode(path, frames, fps, crf, codec):
+def encode(path, frames, crf, *extra):
     h, w = frames[0].shape[:2]
-    args = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{w}x{h}", "-r", str(fps),
-            "-i", "-", "-pix_fmt", "yuv420p", *codec, *crf, "-movflags", "+faststart", str(path)]
+    args = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{w}x{h}", "-r", str(FPS),
+            "-i", "-", "-pix_fmt", "yuv420p", "-c:v", "libx264", "-preset", "slow", "-crf", str(crf), *extra,
+            "-movflags", "+faststart", str(path)]
     subprocess.run(args, input=b"".join(f.tobytes() for f in frames), check=True)
 
 
-def film(ball, to_sun, shot, view, samples, plates):
+def film(ball, to_sun, shot, flight, times, look, view, samples, plates):
     """All the frames for one camera. Only the ball moves, so only it is re-rendered."""
-    wide = view == "wide"
-    cam, project = wide_camera() if wide else rig_camera(view)
-    fps = WIDE_FPS if wide else FPS
-    if wide:
-        t0 = -shot.from_y / shot.speed - 0.25
-        times = np.arange(t0, 1.7, 1 / fps)
-    else:
-        times = np.arange(round(CLIP_S * fps)) / fps - CROSS_S
-    keyframe_ball(ball, shot, times, fps)
-    st = Studio(cam, project, WIDE_W if wide else W, WIDE_H if wide else H, EXPOSURE_EV)
+    wide = view.startswith("wide")
+    cam, project = wide_camera(view == "wide_high") if wide else rig_camera(view)
+    keyframe_ball(ball, flight, times, look.shutter)
+    st = Studio(cam, project, WIDE_W if wide else W, WIDE_H if wide else H, look.exposure)
     if view not in plates:
         ball.hide_render = True
-        plates[view] = st.shoot(0, samples * 3)
+        plates[view] = st.shoot(0, samples if wide else samples * 2)
         ball.hide_render = False
-    plate = plates[view]
+    if wide:
+        samples = max(6, samples // 2)  # the ball is small in it, and grass and trees are slow
+    rng = np.random.default_rng(3)
     frames = []
     for i, t in enumerate(times):
-        img = plate.copy()
-        ends = [flight(shot, t + d)[0] for d in (-EXPOSURE_S, EXPOSURE_S)]
-        regions = [st.region([(p, BALL_R) for p in ends], 8)]
-        if wide:
-            ground = [p - to_sun * (p.z / to_sun.z) for p in ends]
-            regions.append(st.region([(p, 0.3) for p in ground], 8))
+        img = plates[view].copy()
+        ends = [Vector(flight.at(t + d)) for d in (-look.shutter, look.shutter)]
+        regions = [] if shot.no_ball else [st.region([(p, BALL_R) for p in ends], 8)]
+        if wide and not shot.no_ball and look.sun_power > 1:
+            regions.append(st.region([(p - to_sun * (p.z / to_sun.z), 0.3) for p in ends], 8))
         for r in filter(None, regions):
-            x0, y0, x1, y1 = r
+            x0, y0, _, _ = r
             part = st.shoot(i, samples, r)
             img[y0:y0 + part.shape[0], x0:x0 + part.shape[1]] = part
-        frames.append(img)
+        if shot.birds:
+            draw_birds(img, project, shot.birds, i, st.w)
+        if look.lights or look.sun_in_shot:
+            img = bloom(img, 0.9)
+        frames.append(draw_rain(img, rng) if look.rain else img)
     bpy.data.objects.remove(cam)
-    return frames, fps
+    return frames, project
 
 
 def post_marks(side):
@@ -739,50 +857,7 @@ def post_marks(side):
     return far, near
 
 
-def main() -> int:
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--shot", default="all", choices=[*SHOTS, "all"])
-    ap.add_argument("--view", default="rig", choices=["rig", "wide"], help="goal cameras, or one from the pitch")
-    ap.add_argument("--out", type=Path, default=ROOT / "samples")
-    ap.add_argument("--samples", type=int, default=48, help="lower is faster and grainier")
-    ap.add_argument("--color", action="store_true", help="keep the goal cameras in colour (the real ones are black and white)")
-    ap.add_argument("--still", type=Path, help="render one picture as the ball crosses, and stop")
-    ap.add_argument("--side", default="left", choices=["left", "right"], help="camera for --still")
-    args = ap.parse_args()
-
-    ball, to_sun, leaf = build_scene()
-    if args.view == "wide":
-        grass_blades(-7.5, 25.0, leaf)
-    plates: dict[str, np.ndarray] = {}
-    names = list(SHOTS) if args.shot == "all" else [args.shot]
-
-    if args.still:
-        view = "wide" if args.view == "wide" else args.side
-        cam, project = wide_camera() if view == "wide" else rig_camera(view)
-        keyframe_ball(ball, SHOTS[names[0]], [-0.02, 0.0, 0.02], 50)
-        w, h = (WIDE_W, WIDE_H) if view == "wide" else (W, H)
-        cv2.imwrite(str(args.still), Studio(cam, project, w, h, EXPOSURE_EV).shoot(1, args.samples))
-        return 0
-
-    for name in names:
-        shot = SHOTS[name]
-        if args.view == "wide":
-            args.out.mkdir(parents=True, exist_ok=True)
-            frames, fps = film(ball, to_sun, shot, "wide", args.samples, plates)
-            encode(args.out / f"pitch_{name}.mp4", frames, fps, ["-crf", "18"], ["-c:v", "libx264"])
-            continue
-        folder = args.out / f"demo_pitch_{name}"
-        folder.mkdir(parents=True, exist_ok=True)
-        for side in ("left", "right"):
-            rng = np.random.default_rng(len(name) + (side == "right"))
-            frames, fps = film(ball, to_sun, shot, side, args.samples, plates)
-            seen = [cv2.rotate(camera_look(f, rng, args.color), cv2.ROTATE_90_CLOCKWISE) for f in frames]
-            encode(folder / f"{side}.mp4", seen, fps, ["-b:v", "5M"], ["-c:v", "mpeg4", "-tag:v", "mp4v"])
-        write_notes(folder, name, shot)
-    return 0
-
-
-def write_notes(folder, name, shot):
+def write_demo(folder, name, shot, flight):
     n = round(CLIP_S * FPS)
     (folder / "meta.json").write_text(json.dumps({
         "schema": 1,
@@ -791,18 +866,111 @@ def write_notes(folder, name, shot):
         "flip_left": False, "flip_right": False,
         "fps": FPS, "n_frames": n, "duration_s": CLIP_S,
         "gaa_goal": True,
-        "expected_call": shot.call.upper(),
+        "expected_call": flight.call().upper(),
         "geometry_trusted": True,
-        "crossing_xyz": [shot.x, shot.height, 0.0],
+        "crossing_xyz": app_xyz(flight.cross),
         "crossing_frame": round(CROSS_S * FPS),
     }, indent=2) + "\n")
     (folder / "expected.json").write_text(json.dumps({
-        "call": shot.call, "source": "tools/render_pitch_demo.py", "note": f"Rendered: {shot.about}",
+        "call": flight.call(), "source": "tools/render_pitch_demo.py", "note": f"Rendered: {shot.about}",
     }, indent=2) + "\n")
+    (folder / "plane.json").write_text(json.dumps(marks(), indent=2) + "\n")
+
+
+def marks():
     (far_l, near_l), (far_r, near_r) = post_marks("left"), post_marks("right")
-    (folder / "plane.json").write_text(json.dumps({"clicks": {
-        "far_left": far_l, "far_right": far_r, "near_left": near_l, "near_right": near_r,
-    }, "image_width": W, "image_height": H, "v_angle_deg": TILT}, indent=2) + "\n")
+    return {"clicks": {"far_left": far_l, "far_right": far_r, "near_left": near_l, "near_right": near_r},
+            "image_width": W, "image_height": H, "v_angle_deg": TILT}
+
+
+def write_test(folder, name, shot, flight, times, project):
+    """shot.json: what the clip shows and the true flight, for wreneye/pitch_tests.py."""
+    look = LOOKS[shot.look]
+    crossed = flight.cross is not None and flight.call() != "no_cross" and not shot.no_ball
+    (folder / "shot.json").write_text(json.dumps({
+        "id": name, "title": shot.title, "about": shot.about, "group": shot.group,
+        "look": shot.look, "look_title": look.title, "place": look.place,
+        "speed_kmh": None if shot.no_ball else round(3.6 * float(np.hypot(shot.speed, (shot.x - shot.from_x) * shot.speed / shot.from_y))),
+        "call": "no_cross" if shot.no_ball else flight.call(),
+        "limit": shot.limit, "no_ball": shot.no_ball,
+        "fps": FPS, "frames": len(times),
+        "cross": app_xyz(flight.cross) if crossed else None,
+        "cross_frame": round((flight.cross_t - times[0]) * FPS, 2) if crossed else None,
+        "path": [] if shot.no_ball else [app_xyz(flight.at(t)) for t in times],
+        "post_top": round(POST_TOP - LENS_H, 3), "ground": -LENS_H,
+        "view": {"size": [WIDE_W + 2 * CAM_VIEW_W, WIDE_H], "pitch": [0, 0, WIDE_W, WIDE_H],
+                 "left": [WIDE_W, 0, CAM_VIEW_W, WIDE_H], "right": [WIDE_W + CAM_VIEW_W, 0, CAM_VIEW_W, WIDE_H],
+                 "P": [[float(f"{v:.6g}") for v in row] for row in project.P]},
+    }, separators=(",", ":")) + "\n")
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("shots", nargs="*", help="ids from pitch_shots.py (default: every test shot)")
+    ap.add_argument("--out", type=Path, help="default: samples/ for demos, samples/pitch_tests/ for tests")
+    ap.add_argument("--look", choices=list(LOOKS), help="only shots in this light, or the light for --still")
+    ap.add_argument("--samples", type=int, default=24, help="lower is faster and grainier")
+    ap.add_argument("--color", action="store_true", help="keep the goal cameras in colour (the real ones are black and white)")
+    ap.add_argument("--still", type=Path, help="render one picture as the ball crosses, and stop")
+    ap.add_argument("--view", default="wide", choices=["wide", "wide_high", "left", "right"], help="camera for --still")
+    ap.add_argument("--again", action="store_true", help="render clips that already exist too")
+    args = ap.parse_args()
+
+    known = {**TESTS, **DEMOS}
+    unknown = [n for n in args.shots if n not in known]
+    if unknown:
+        ap.error(f"no shot called {', '.join(unknown)}")
+    names = args.shots or list(TESTS)
+
+    if args.still:
+        shot = known[names[0]]
+        look = LOOKS[args.look or shot.look]
+        ball, _ = build_scene(look)
+        flight = fly(shot)
+        keyframe_ball(ball, flight, [flight.aim_t + k / FPS for k in (-1, 0, 1)], look.shutter)
+        wide = args.view.startswith("wide")
+        cam, project = wide_camera(args.view == "wide_high") if wide else rig_camera(args.view)
+        w, h = (WIDE_W, WIDE_H) if wide else (W, H)
+        img = Studio(cam, project, w, h, look.exposure).shoot(1, args.samples)
+        img = bloom(img, 0.9) if look.lights or look.sun_in_shot else img
+        cv2.imwrite(str(args.still), draw_rain(img, np.random.default_rng(0)) if look.rain else img)
+        return 0
+
+    if any(n in TESTS for n in names):
+        tests = args.out or ROOT / "samples" / "pitch_tests"
+        tests.mkdir(parents=True, exist_ok=True)
+        (tests / "plane.json").write_text(json.dumps(marks(), indent=2) + "\n")
+        (tests / "order.json").write_text(json.dumps({"shots": list(TESTS)}, indent=1) + "\n")
+    for look_id in LOOKS if args.look is None else [args.look]:
+        look, todo = LOOKS[look_id], []
+        for name in names:
+            demo = name in DEMOS
+            folder = (args.out or ROOT / "samples" / ("" if demo else "pitch_tests")) / (f"demo_pitch_{name}" if demo else name)
+            if known[name].look == look_id and (args.again or not (folder / ("meta.json" if demo else "shot.json")).is_file()):
+                todo.append((name, demo, folder))
+        if not todo:
+            continue
+        ball, to_sun = build_scene(look)
+        plates: dict[str, np.ndarray] = {}
+        for name, demo, folder in todo:
+            shot, flight, began = known[name], fly(known[name]), time.time()
+            times = flight.aim_t - CROSS_S + np.arange(round(CLIP_S * FPS)) / FPS if demo else clip_times(shot, flight)
+            folder.mkdir(parents=True, exist_ok=True)
+            cams = []
+            for side in ("left", "right"):
+                rng = np.random.default_rng(len(name) + (side == "right"))
+                frames, _ = film(ball, to_sun, shot, flight, times, look, side, args.samples, plates)
+                cams.append([camera_look(f, rng, look, shot, i, args.color) for i, f in enumerate(frames)])
+                encode(folder / f"{side}.mp4", [cv2.rotate(f, cv2.ROTATE_90_CLOCKWISE) for f in cams[-1]], 25)
+            if demo:
+                write_demo(folder, name, shot, flight)
+                continue
+            pitch, project = film(ball, to_sun, shot, flight, times, look, "wide_high" if shot.height > 9.8 else "wide", args.samples, plates)
+            small = lambda f: cv2.resize(f, (CAM_VIEW_W, WIDE_H), interpolation=cv2.INTER_AREA)
+            encode(folder / "view.mp4", [np.hstack([p, small(a), small(b)]) for p, a, b in zip(pitch, *cams)], 29, "-g", "30")
+            write_test(folder, name, shot, flight, times, project)
+            print(f"done {name}  {time.time() - began:.0f} s", flush=True)
+    return 0
 
 
 if __name__ == "__main__":

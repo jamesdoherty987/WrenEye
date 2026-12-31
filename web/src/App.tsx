@@ -12,6 +12,7 @@ import { errorToast, useToasts } from "./lib/toast";
 import { ClipsPage } from "./pages/Clips";
 import { SettingsPage } from "./pages/Settings";
 import { SetupPage } from "./pages/Setup";
+import { TestsPage } from "./pages/Tests";
 import { TrainPage } from "./pages/Train";
 import { WatchPage } from "./pages/Watch";
 import type { LogEntry, SessionState, TabId } from "./types";
@@ -20,6 +21,7 @@ const TABS: { id: TabId; label: string }[] = [
   { id: "watch", label: "Watch" },
   { id: "setup", label: "Setup" },
   { id: "clips", label: "Clips" },
+  { id: "tests", label: "Tests" },
   { id: "train", label: "Train" },
   { id: "settings", label: "Settings" },
 ];
@@ -27,7 +29,8 @@ const TABS: { id: TabId; label: string }[] = [
 const SETUP_DONE = "wreneye_setup_done";
 const LOG_KEPT = 200;
 
-const tabInAddress = () => TABS.find((t) => t.id === location.hash.slice(1))?.id;
+// "#tests/some_shot" is a place inside Tests
+const tabInAddress = () => TABS.find((t) => t.id === location.hash.slice(1).split("/")[0])?.id;
 
 /** The open tab lives in the address, so refresh and Back work. */
 function useTab() {
@@ -137,6 +140,7 @@ export default function App() {
             />
           ) : null}
           {tab === "clips" ? <ClipsPage go={go} /> : null}
+          {tab === "tests" ? <TestsPage /> : null}
           {tab === "train" ? <TrainPage /> : null}
           {tab === "settings" ? <SettingsPage state={state} /> : null}
         </Crash>

@@ -1,4 +1,15 @@
-import type { AppErrorBody, CameraItem, DemoItem, EventItem, OrthoScene } from "../types";
+import type {
+  AppErrorBody,
+  CameraItem,
+  DemoItem,
+  EventItem,
+  OrthoScene,
+  TestFlight,
+  TestRun,
+  TestRunner,
+  TestShot,
+  TestTrack,
+} from "../types";
 
 export class ApiError extends Error {
   body: AppErrorBody;
@@ -196,3 +207,11 @@ export const lensCapture = (side: string) => post(`/api/calib/lens/capture?side=
 export const lensSolve = (side: string) =>
   post<{ data?: { rms?: number } }>(`/api/calib/lens/solve?side=${side}`);
 export const lensReset = () => post("/api/calib/lens/reset");
+
+export const getTests = () => get<{ shots: TestShot[]; runs: TestRun[]; runner: TestRunner }>("/api/tests");
+export const getTestFlight = (shot: string) => get<TestFlight>(`/api/tests/shots/${shot}`);
+export const getTestTrack = (run: string, shot: string) => get<TestTrack>(`/api/tests/runs/${run}/${shot}`);
+export const testVideo = (shot: string) => `/api/tests/shots/${shot}/video`;
+export const testThumb = (shot: string) => `/api/tests/shots/${shot}/thumb`;
+export const startTests = (shots: string[] | null) => post("/api/tests/run", { shots });
+export const stopTests = () => post("/api/tests/stop");
