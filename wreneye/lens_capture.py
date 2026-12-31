@@ -17,7 +17,7 @@ from wreneye.charuco_board import detect_board
 from wreneye.lens_calib import MIN_CAPTURES, CamIntrinsics
 
 SIDES = ("left", "right")
-AUTO_CAPTURES = 16      # a few over the least, so one poor picture matters less
+AUTO_CAPTURES = 14      # a few over the least, so one poor picture matters less
 STILL_PX = 1.2          # how far the board may drift between two looks
 NEW_SHARE = 0.07        # and how far from every earlier picture it has to be, of the width
 MIN_CORNERS = 12

@@ -104,7 +104,7 @@ function Body({ state }: { state: SessionState | null }) {
     });
 
   const need = lens?.need ?? 12;
-  const target = lens?.auto_target ?? 16;
+  const target = lens?.auto_target ?? 14;
   const taken = (lens?.captures.left ?? 0) + (lens?.captures.right ?? 0);
   return (
     <div className="rise flex flex-col gap-8 pt-6">
@@ -212,7 +212,7 @@ function Body({ state }: { state: SessionState | null }) {
                   <div className="flex justify-between gap-3">
                     <span className="font-semibold">{name} camera</span>
                     <span className="nums text-paper/60">
-                      {n} of {auto ? target : need}
+                      {!auto && n >= need ? `${n} pictures` : `${n} of ${auto ? target : need}`}
                     </span>
                   </div>
                   <Progress className="mt-2" label={`${name} pictures`} value={Math.min(1, n / (auto ? target : need))} />

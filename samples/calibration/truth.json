@@ -1,0 +1,57 @@
+{
+  "note": "The lenses these clips were made with (tools/render_calibration.py)",
+  "image_width": 800,
+  "image_height": 1280,
+  "left": {
+    "camera_matrix": [
+      [
+        934.0,
+        0.0,
+        407.5
+      ],
+      [
+        0.0,
+        932.5,
+        628.0
+      ],
+      [
+        0.0,
+        0.0,
+        1.0
+      ]
+    ],
+    "dist_coeffs": [
+      -0.178,
+      0.041,
+      0.0006,
+      -0.0004,
+      0.0
+    ]
+  },
+  "right": {
+    "camera_matrix": [
+      [
+        901.0,
+        0.0,
+        393.0
+      ],
+      [
+        0.0,
+        902.0,
+        649.5
+      ],
+      [
+        0.0,
+        0.0,
+        1.0
+      ]
+    ],
+    "dist_coeffs": [
+      -0.192,
+      0.047,
+      -0.0005,
+      0.0007,
+      0.0
+    ]
+  }
+}

@@ -121,7 +121,8 @@ def test_practising_leaves_the_real_lenses_alone(client, tmp_path):
     assert used["practice"] and used["true_focal"] > 800
     assert lens_calib.load_lens_calib().left is not None     # straightens the practice picture
     assert not (tmp_path / "lens.json").exists()
-    assert client.post("/api/action", json={"name": "arm"}).status_code >= 400  # there is no shot in it
+    with pytest.raises(ValueError, match="practice clips"):  # there is no shot in it
+        client.post("/api/action", json={"name": "arm"})
     client.post("/api/calib/practice?on=false")
     assert lens_calib.load_lens_calib().left is None
 
