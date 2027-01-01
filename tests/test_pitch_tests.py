@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 
 from tools import flight_check
 from wreneye import pitch_tests, web_api
-from wreneye.flight_fit import Goal, judge, visible
+from wreneye.flight_fit import Goal, judge, one_ball, visible
 from wreneye.motion_finder import MotionFinder
 
 SHOT = "fast_middle"
@@ -133,6 +133,12 @@ def test_a_ball_that_comes_back_off_a_post_is_not_a_point(side):
     assert got.call == "post" and got.hit_post and got.cross is None
 
 
+def test_one_camera_follows_a_ball_that_comes_back_off_a_post():
+    dets = _flight(-3.28, 4.5, -4.0, -3.0, -24.0, hits=True)[1]
+    at = one_ball(1, dets, P[1], GOAL, fps=60, wh=(800, 1280))
+    assert at and len(at) == sum(d is not None for d in dets)
+
+
 def test_a_ball_coming_out_from_behind_is_not_a_point():
     got = _judge(_flight(0.5, 6.0, 0.5, 1.0, 12.0))
     assert got.call in ("", "no_cross")
@@ -152,6 +158,14 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(pitch_tests, "BALL_MODEL", tmp_path / "no_model.pt")
     monkeypatch.setattr(pitch_tests, "RUNNER", pitch_tests.Runner())
     return TestClient(web_api.app, base_url="http://127.0.0.1:8787")
+
+
+@pytest.mark.parametrize("marks", [0.5, 1.5])
+def test_the_promised_distance_holds_when_the_posts_are_marked_a_little_off(marks):
+    rows = [flight_check.check((7, i, 60.0, 0.8, 0.08, marks)) for i in range(80)]
+    told = [r["off"] <= max(1.0, r["doubt"]) for r in rows if r["off"] is not None and r["doubt"] is not None]
+    assert len(told) > 40 and np.mean(told) >= 0.9
+
 
 
 def test_every_shot_has_what_the_page_needs(client):

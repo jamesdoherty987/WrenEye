@@ -2000,6 +2000,10 @@ class ClickState:
         whole, points = self._exact.get(name, (None, None))
         return points if whole is not None and whole == [tuple(m) for m in marks[:2]] else marks
 
+    def doubt_px(self) -> float:
+        """How far off the marks may be: a tap is a pixel or two out, one moved onto the post's edge far less."""
+        return 0.5 if all(self.exact(n) is not getattr(self, n) for n in ("far_l", "far_r", "near_l", "near_r")) else 1.5
+
     def both_posts_ready(self) -> bool:
         return (
             len(self.far_l) >= 2

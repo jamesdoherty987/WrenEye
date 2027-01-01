@@ -24,7 +24,11 @@ SIZE_SIGMA = 0.12                   # a box is wrong the same way in every pictu
 EDGE_PX = 4.0
 PIXEL_SIGMA = 1.2                   # how far off the middle of a box is ...
 SHARE_SIGMA = 0.03                  # ... plus this share of the ball's radius
-RIG_SIGMA_M = 0.012                 # the marked posts are never perfect
+RIG_SIGMA_M = 0.012                 # the goal is never quite the size it should be
+MARK_PX = 1.5                       # how far off a tap on a post usually is, and ...
+# ... how far each pixel of that turns a camera, in pixels: nodding, panning and rolling, the last two together
+TURN_PX = (4.0, 1.45, 2.85)
+PAN_ROLL = 0.85
 MIN_SIGHTS = 6
 WINDOWS_S = (0.8, 0.4, 0.22)        # how much of the clip around the line to explain
 REACH_S = 0.12                      # how far past the last sighting the line may be
@@ -125,7 +129,8 @@ def _jitter(track: np.ndarray) -> float:
 class _Sights:
     """What both cameras saw, one row a sighting."""
 
-    def __init__(self, dets, Ps, poss, goal: Goal, fps: float, wh) -> None:
+    def __init__(self, dets, Ps, poss, goal: Goal, fps: float, wh, mark_px: float) -> None:
+        self.mark_px = mark_px
         rows = []
         for cam, side in enumerate(dets):
             for i, d in enumerate(side):
@@ -143,7 +148,7 @@ class _Sights:
         a = np.array(rows)
         self.frame, self.cam = a[:, 0].astype(int), a[:, 1].astype(int)
         self.t = a[:, 0] / fps
-        self.ray, self.pos = np.empty((self.n, 3)), np.empty((self.n, 3))
+        self.ray, self.pos, self.axes = np.empty((self.n, 3)), np.empty((self.n, 3)), np.empty((2, 3, 3))
         self.focal, self.by_size = np.empty(self.n), np.empty(self.n)
         for cam, (P, pos) in enumerate(zip(Ps, poss)):
             k = self.cam == cam
@@ -151,6 +156,10 @@ class _Sights:
             d /= np.linalg.norm(d, axis=1, keepdims=True)
             d *= np.sign(d @ P[2, :3])[:, None]
             self.ray[k], self.pos[k], self.focal[k] = d, pos, focal_px(P)
+            # Which way each axis of the camera points, to turn it about
+            right, ahead = P[0, :3] - (P[0, :3] @ P[2, :3]) * P[2, :3], P[2, :3]
+            right = right / np.linalg.norm(right)
+            self.axes[cam] = right, np.cross(ahead, right) * np.sign(np.linalg.det(P[:, :3])), ahead
             self.by_size[k] = focal_px(P) * goal.radius / a[k, 4] / np.maximum(d @ P[2, :3], 0.2)
         helper = np.where(np.abs(self.ray[:, [1]]) < 0.9, [[0.0, 1.0, 0.0]], [[1.0, 0.0, 0.0]])
         e1 = np.cross(self.ray, helper)
@@ -163,7 +172,7 @@ class _Sights:
 
     def only(self, keep: np.ndarray) -> "_Sights":
         s = object.__new__(_Sights)
-        s.n = int(keep.sum())
+        s.n, s.axes, s.mark_px = int(keep.sum()), self.axes, self.mark_px
         for name in ("frame", "cam", "t", "ray", "pos", "focal", "by_size", "e1", "e2", "px"):
             setattr(s, name, getattr(self, name)[keep])
         return s
@@ -226,13 +235,26 @@ def _dragged(grid: np.ndarray, v0: np.ndarray, drag: float, swerve: np.ndarray) 
     return moved - moved[zero]
 
 
+def _turn_prior(mark_px: float, focal: float) -> np.ndarray:
+    nod, pan, roll = (max(0.05, mark_px) * t / focal for t in TURN_PX)
+    both = PAN_ROLL * pan * roll
+    return np.linalg.inv(np.array([[nod**2, 0, 0], [0, pan**2, both], [0, both, roll**2]]))
+
+
 def _solve(s: _Sights, t0: float, broke: bool, touch=None, rounds: int = 7) -> _Fit | None:
     """
     Least squares for the flight. touch is (middle, doubt) of where a rebound happened, each x, y, z.
     """
     t = s.t - t0
     K = 16 if broke else 10
-    prior, want = np.zeros((K, K)), np.zeros(K)
+    # After the flight itself, how far each camera is turned from where its marks say
+    prior, want = np.zeros((K + 6, K + 6)), np.zeros(K + 6)
+    prior[K:K + 3, K:K + 3] = prior[K + 3:, K + 3:] = _turn_prior(s.mark_px, float(s.focal[0]))
+    turn = np.zeros((s.n, 3, 6))       # how a turn moves each sighting's direction
+    for c in (0, 1):
+        for j in range(3):
+            k = s.cam == c
+            turn[k, :, 3 * c + j] = np.cross(s.axes[c, j], s.ray[k])
     drag_at = 9 if broke else 6
 
     def lean(k: int, middle: float, doubt: float) -> None:
@@ -264,10 +286,11 @@ def _solve(s: _Sights, t0: float, broke: bool, touch=None, rounds: int = 7) -> _
         across = trust * s.focal / (s.px * far)
         # Missing sideways by an angle, not by metres: else noise pulls the ball towards the lens
         f1, f2 = s.e1 - a1[:, None] * s.ray, s.e2 - a2[:, None] * s.ray
+        T1, T2 = (-np.einsum("nk,nkj->nj", e, turn) * far[:, None] for e in (s.e1, s.e2))
         A = np.concatenate([
-            np.einsum("nk,nkj->nj", f1, B) * across[:, None],
-            np.einsum("nk,nkj->nj", f2, B) * across[:, None],
-            np.einsum("nk,nkj->nj", s.ray, B) * (trust * size_w)[:, None],
+            np.hstack([np.einsum("nk,nkj->nj", f1, B), T1]) * across[:, None],
+            np.hstack([np.einsum("nk,nkj->nj", f2, B), T2]) * across[:, None],
+            np.hstack([np.einsum("nk,nkj->nj", s.ray, B), np.zeros((s.n, 6))]) * (trust * size_w)[:, None],
         ])
         b = np.concatenate([
             (np.sum(f1 * rel, axis=1) - a1 * far) * across, (np.sum(f2 * rel, axis=1) - a2 * far) * across,
@@ -278,10 +301,11 @@ def _solve(s: _Sights, t0: float, broke: bool, touch=None, rounds: int = 7) -> _
         except np.linalg.LinAlgError:
             return None
         sol = cov @ (A.T @ b + want)
-        out = B @ sol - rel
+        out = B @ sol[:K] - rel
         far = np.maximum(np.sum(out * s.ray, axis=1), 0.3)
         a1, a2 = np.sum(out * s.e1, axis=1) / far, np.sum(out * s.e2, axis=1) / far
-        off = s.focal * np.hypot(a1, a2) / s.px
+        d1, d2 = (np.einsum("nk,nkj,j->n", e, turn, sol[K:]) for e in (s.e1, s.e2))
+        off = s.focal * np.hypot(a1 - d1, a2 - d2) / s.px
         a1, a2 = np.clip(a1, -0.1, 0.1), np.clip(a2, -0.1, 0.1)
         trust = 1.0 / np.maximum(1.0, off / 2.5)
         k = float(np.clip(sol[drag_at], 0.0, 0.03))
@@ -292,7 +316,7 @@ def _solve(s: _Sights, t0: float, broke: bool, touch=None, rounds: int = 7) -> _
     miss = np.minimum(off, 8.0) ** 2
     lean_cost = float(sol @ prior @ sol - 2 * want @ sol + sum(w * w / prior[i, i] for i, w in enumerate(want) if prior[i, i]))
     cost = float(miss.sum()) + lean_cost
-    return _Fit(t0, broke, sol, cov, cost, cost / max(1.0, 2.0 * s.n - 6.0), (float(s.t.min()), float(s.t.max())), tables)
+    return _Fit(t0, broke, sol[:K], cov[:K, :K], cost, cost / max(1.0, 2.0 * s.n - 6.0), (float(s.t.min()), float(s.t.max())), tables)
 
 
 def _rebound(s: _Sights, plain: _Fit, goal: Goal, fps: float) -> tuple[_Fit, bool] | None:
@@ -362,12 +386,15 @@ def _crossings(z: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
 
 
 def judge(
-    dets_l: list, dets_r: list, P1, P2, goal: Goal, *, fps: float, wh: tuple[float, float],
+    dets_l: list, dets_r: list, P1, P2, goal: Goal, *, fps: float, wh: tuple[float, float], mark_px: float = MARK_PX,
 ) -> Verdict | None:
-    """What happened, or None when the sightings aren't one ball in flight."""
+    """
+    What happened, or None when the sightings aren't one ball in flight. mark_px is how
+    far off the marks on the posts may be: they say where the cameras point.
+    """
     Ps = [np.asarray(P, dtype=float) for P in (P1, P2)]
     poss = [lens_at(P) for P in Ps]
-    every = _Sights((dets_l, dets_r), Ps, poss, goal, fps, wh)
+    every = _Sights((dets_l, dets_r), Ps, poss, goal, fps, wh, mark_px)
     if every.n < MIN_SIGHTS:
         return None
     # Nearest the line, going by the ball's size
@@ -487,12 +514,21 @@ def one_ball(side: int, dets: list, P, goal: Goal, *, fps: float, wh: tuple[floa
     """Where a ball only this camera (0 left, 1 right) saw was in each picture, or None if it isn't one coming in."""
     both = (dets, []) if side == 0 else ([], dets)
     P = np.asarray(P, dtype=float)
-    s = _Sights(both, [P, P], [lens_at(P)] * 2, goal, fps, wh)
+    s = _Sights(both, [P, P], [lens_at(P)] * 2, goal, fps, wh, MARK_PX)
     if s.n < MIN_SIGHTS or np.ptp(s.t) < 0.05:
         return None
     fit = _solve(s, float(np.median(s.t)), False)
-    if fit is None or fit.mean_sq > GOOD_FIT:
+    if fit is None:
         return None
+    if fit.mean_sq > GOOD_FIT:
+        # Or one that came in and went back out off a post
+        got = _rebound(s, fit, goal, fps) if goal.half > 0 else None
+        if got is None or not got[1] or got[0].mean_sq > GOOD_FIT:
+            return None
+        fit = got[0]
+        if fit.sol[5] >= 0 or fit.sol[8] <= 0:
+            return None
+        return dict(zip(s.frame.tolist(), fit.at(s.t)))
     z = fit.at(np.arange(fit.ends[0] - REACH_S, fit.ends[1] + REACH_S, 1 / 240))[:, 2]
     if not np.any((z[:-1] > 0) & (z[1:] <= 0)):
         return None

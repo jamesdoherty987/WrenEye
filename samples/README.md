@@ -53,7 +53,7 @@ To make a new shot, add a line to `DEMOS` or `TESTS` in `tools/pitch_shots.py`.
 
 ## The pitch tests
 
-`pitch_tests/<shot>/` holds 58 more made shots for the **Tests** page: the two goal cameras
+`pitch_tests/<shot>/` holds 90 more made shots for the **Tests** page: the two goal cameras
 (`left.mp4`, `right.mp4`), a video for people (`view.mp4`: the view from the pitch beside both cameras)
 and `shot.json` with the true flight, picture by picture. `plane.json` has the posts marked, the same for
 all of them, and `results/` a finished run. The same script makes any that are missing:

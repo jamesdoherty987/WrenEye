@@ -95,21 +95,33 @@ def fly(kick: Kick, before: float = 0.9, after: float = 0.7) -> tuple[np.ndarray
     return np.array(path), call, cross
 
 
+def _marked(data: dict, s, off: np.ndarray | None = None, snapped: bool = False):
+    """The cameras as the app works them out from marked posts, each mark moved by off (pixels)."""
+    from wreneye import stereo_plane_calib as plane
+    from wreneye.web_session import rig_cameras
+
+    clicks = plane.ClickState()
+    clicks.load_dict(data.get("clicks") or {})
+    for i, name in enumerate(("far_l", "far_r", "near_l", "near_r") if off is not None else ()):
+        moved = np.array(clicks.exact(name), dtype=float) + off[i]
+        if snapped:
+            clicks.set_exact(name, moved.tolist())
+        else:
+            setattr(clicks, name, [(round(x), round(y)) for x, y in moved])
+    return (*rig_cameras(data, clicks, s, WH), clicks)
+
+
 @lru_cache(maxsize=1)
 def rig():
     """The Tests page's goal: cameras worked out from its marked posts."""
-    from wreneye import stereo_plane_calib as plane
     from wreneye.settings import AppSettings, apply_settings, resolve_goal_rig
-    from wreneye.web_session import rig_cameras
 
     s = AppSettings()
     baseline, behind, _ = resolve_goal_rig(s, gaa_goal=True)
     s = replace(s, gaa_goal=True, baseline_m=baseline, behind_m=behind)
     apply_settings(s)
     data = json.loads((ROOT / "samples" / "pitch_tests" / "plane.json").read_text(encoding="utf-8"))
-    clicks = plane.ClickState()
-    clicks.load_dict(data.get("clicks") or {})
-    return (*rig_cameras(data, clicks, s, WH), clicks, baseline)
+    return (*_marked(data, s), baseline, data, s)
 
 
 def _hide_behind_post(box: list[float], P, pos, at, r: float) -> None:
@@ -136,14 +148,14 @@ def _hide_behind_post(box: list[float], P, pos, at, r: float) -> None:
         box[axis] += cut
 
 
-def _sighting(P, pos, at, rng, noise: float, missed: float, shift=(0.0, 0.0)):
+def _sighting(P, pos, at, rng, noise: float, missed: float):
     if not visible(P, pos, at, WH, Goal(HALF, POST_W, BALL_R), POST_TOP):
         return None
     if rng.random() < missed:
         return None
     u, v, w = P @ np.append(at, 1.0)
     r = focal_px(P) * BALL_R / w
-    c = np.array([u, v]) / w + rng.normal(0, noise + 0.015 * r, 2) + shift
+    c = np.array([u, v]) / w + rng.normal(0, noise + 0.015 * r, 2)
     r *= math.exp(rng.normal(0, 0.06))
     box = [c[0] - r, c[1] - r, c[0] + r, c[1] + r]
     _hide_behind_post(box, P, pos, at, r)
@@ -157,21 +169,18 @@ def check(job: tuple[int, int, float, float, float, float]) -> dict:
     from wreneye.event_pipeline import FrameDet, decide_from_dets
 
     seed, i, fps, noise, missed, marks = job
-    P1, P2, pos_l, pos_r, clicks, baseline = rig()
+    P1, P2, pos_l, pos_r, clicks, baseline, data, settings = rig()
     rng = np.random.default_rng([seed, i])
     kick = random_kick(rng)
     path, want, cross = fly(kick)
     times = np.arange(rng.uniform(0, 1 / fps), (len(path) - 1) * STEP, 1 / fps)
     truth = [path[round(t / STEP)] for t in times]
-    # Posts marked a little off turn the whole view of a camera a little
-    off_l, off_r = rng.normal(0, marks, (2, 2)) if marks else np.zeros((2, 2))
-    dets = [
-        FrameDet(
-            _sighting(P1, pos_l, at, rng, noise, missed, off_l), _sighting(P2, pos_r, at, rng, noise, missed, off_r),
-        )
-        for at in truth
-    ]
-    got = decide_from_dets(dets, P1, P2, pos_l, pos_r, baseline, align_clicks=clicks, fps=fps, wh=WH)
+    dets = [FrameDet(_sighting(P1, pos_l, at, rng, noise, missed), _sighting(P2, pos_r, at, rng, noise, missed)) for at in truth]
+    seen1, seen2 = P1, P2
+    if marks:
+        # Marks a little off give the app cameras that point a little the wrong way
+        seen1, seen2, _, _, clicks = _marked(data, settings, rng.normal(0, marks, (4, 2, 2)), marks < 1)
+    got = decide_from_dets(dets, seen1, seen2, pos_l, pos_r, baseline, align_clicks=clicks, fps=fps, wh=WH)
     call = got.call.value if got.call.value in ("goal", "wide", "post") else "no_cross"
     x = None if cross is None else float(cross[0])
     return {
@@ -180,6 +189,7 @@ def check(job: tuple[int, int, float, float, float, float]) -> dict:
         "both": sum(d.det_l is not None and d.det_r is not None for d in dets),
         "one": sum((d.det_l is None) != (d.det_r is None) for d in dets),
         "off": None if x is None or got.crossing_xyz is None else 100 * abs(got.crossing_xyz[0] - x),
+        "doubt": None if got.cross_doubt_m is None else 200 * got.cross_doubt_m,
         # How far the ball was from the call going the other way
         "gap": None if x is None else 100 * min(abs(abs(x) - HALF + BALL_R), abs(abs(x) - HALF - POST_W - BALL_R)),
         "note": got.message,
@@ -204,6 +214,9 @@ def report(rows: list[dict]) -> None:
         if off:
             print(f"  crossing off, {title:<18}: middle {np.median(off):.1f} cm, "
                   f"95 in 100 under {np.percentile(off, 95):.1f} cm, worst {max(off):.1f} cm")
+    told = [r["off"] <= max(1.0, r["doubt"]) for r in rows if r["off"] is not None and r["doubt"] is not None]
+    if told:
+        print(f"  crossing within the distance the app promises: {np.mean(told):.0%}")
     print("  wrong:", dict(Counter(f"{r['want']} called {r['got']}" for r in wrong)) or "none")
 
 
@@ -214,7 +227,7 @@ def main() -> int:
     ap.add_argument("--fps", type=float, default=60.0)
     ap.add_argument("--noise", type=float, default=0.8, help="how far off the ball's middle is found, in pixels")
     ap.add_argument("--missed", type=float, default=0.08, help="share of pictures where the ball isn't found")
-    ap.add_argument("--marks", type=float, default=0.0, help="how far off the posts were marked, in pixels")
+    ap.add_argument("--marks", type=float, default=0.0, help="how far off each mark on the posts is, in pixels: under 1 counts as moved onto the post, more as a tap")
     ap.add_argument("--save", type=Path, help="write every flight's result here, as JSON")
     args = ap.parse_args()
     jobs = [(args.seed, i, args.fps, args.noise, args.missed, args.marks) for i in range(args.n)]

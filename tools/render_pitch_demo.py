@@ -849,12 +849,12 @@ def post_marks(side):
     def visible(px):
         hs = [z for z in np.arange(LENS_H + 0.2, POST_TOP, 0.02)
               if (q := project((px, 0, z))) and 12 <= q[0] <= W - 12 and 12 <= q[1] <= H - 12]
-        return [[round(v) for v in project((px, 0, z))[:2]] for z in (hs[0], hs[-1])]
+        return [[float(v) for v in project((px, 0, z))[:2]] for z in (hs[0], hs[-1])]
 
     far, near = visible(-s * POST_X), visible(s * POST_X)
     # Marked low on the post, just out of shot: it fixes the line better, and the
     # replay's net (spaced from this mark) doesn't cover the picture
-    near[0] = [round(v) for v in project((s * POST_X, 0, LENS_H + 0.14))[:2]]
+    near[0] = [float(v) for v in project((s * POST_X, 0, LENS_H + 0.14))[:2]]
     return far, near
 
 
@@ -880,7 +880,11 @@ def write_demo(folder, name, shot, flight):
 
 def marks():
     (far_l, near_l), (far_r, near_r) = post_marks("left"), post_marks("right")
-    return {"clicks": {"far_left": far_l, "far_right": far_r, "near_left": near_l, "near_right": near_r},
+    exact = {"far_l": far_l, "far_r": far_r, "near_l": near_l, "near_r": near_r}
+    whole = {k: [[round(v) for v in p] for p in pts] for k, pts in exact.items()}
+    return {"clicks": {"far_left": whole["far_l"], "far_right": whole["far_r"], "near_left": whole["near_l"],
+                       "near_right": whole["near_r"],
+                       "exact": {k: [[round(v, 3) for v in p] for p in pts] for k, pts in exact.items()}},
             "image_width": W, "image_height": H, "v_angle_deg": TILT}
 
 

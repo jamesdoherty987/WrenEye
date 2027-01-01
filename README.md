@@ -49,7 +49,7 @@ Without a ball model in `models/`, the four pitch demos find the ball by its mov
 
 ### Pitch tests
 
-The **Tests** page holds 58 computer-made shots on a full-size goal: flat out past a camera, high over the posts, within centimetres of an upright, off the woodwork, birds, wind, flickering lights, and the same two shots in ten kinds of light. The true flight of each is known, so every run is scored: right calls, how far off the ball was at the line, and how far off in flight.
+The **Tests** page holds 90 computer-made shots on a full-size goal: flat out past a camera, high over the posts, within centimetres of an upright, off the woodwork, birds, wind, flickering lights, and the same two shots in ten kinds of light. The last 32 were picked at random, with drag and swerve, before anyone saw how the app does on them. The true flight of each is known, so every run is scored: right calls, how far off the ball was at the line, and how far off in flight.
 
 Press **Run all** to track and call them again, for instance after changing a setting or training a new model. Earlier runs stay in the list (`exports/stereo/pitch_runs/`), and a shot that a newer run fixed or broke is marked. Open a shot to see the tracking, the goal line and the crossing over the video, in 3D, and close up at the post. The same from a terminal:
 
@@ -58,7 +58,7 @@ python -m wreneye.pitch_tests                # every shot
 python -m wreneye.pitch_tests fast birds     # shots with these words in their id
 ```
 
-To see how the call does on shots nobody tuned it for, `python tools/flight_check.py` makes thousands of random flights, with drag, spin, bounces off the posts and gaps in the tracking, and scores them in about half a minute. It skips the pictures, so it tests the measuring and the call, not finding the ball. `--seed` gives other flights, `--marks 3` marks the posts 3 pixels off.
+To see how the call does on shots nobody tuned it for, `python tools/flight_check.py` makes thousands of random flights, with drag, spin, bounces off the posts and gaps in the tracking, and scores them in about half a minute. It skips the pictures, so it tests the measuring and the call, not finding the ball. `--seed` gives other flights, `--marks 2` marks the posts 2 pixels off, as a tap by hand might.
 
 With a trained model installed the runs use it. Without one they find the ball by its movement, which only suits clips like these.
 
@@ -114,7 +114,7 @@ Ball radius is half `ball_diameter_m` (11 cm); post radius 1.5 cm, or 7.5 cm wit
 **Point, post or wide:** a point needs the whole ball inside the posts. Wide needs the whole ball past the *outer* face of the post. Anything between is off the post.
 A ball that hits a post and comes back out is off the post too.
 
-**How the call is made** (`wreneye/flight_fit.py`): one flight, with gravity, drag, a little swerve and at most one bounce, is fitted to everything both cameras saw. The app then tries 400 flights within the doubt that's left. "Sure" is the share of them that agree with the call. When only one camera followed the ball, a call is made only if at least 97 in 100 agree. Otherwise it says **No call**, which isn't the same as "Still in play".
+**How the call is made** (`wreneye/flight_fit.py`): one flight, with gravity, drag, a little swerve and at most one bounce, is fitted to everything both cameras saw. The app then tries 400 flights within the doubt that's left. "Sure" is the share of them that agree with the call. When only one camera followed the ball, a call is made only if at least 97 in 100 agree. Otherwise it says **No call**, which isn't the same as "Still in play". The doubt counts the marks on the posts too, since they say where the cameras point: a mark that moved itself onto the post is taken to be good to half a pixel, a tap to a pixel and a half.
 
 The Qt shell (`python wreneye.py`) remains available as a fallback.
 
