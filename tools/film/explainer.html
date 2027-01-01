@@ -134,7 +134,7 @@ function ring(p, r, color, width = 4) {
 
 /** One goal camera's own picture, with the ball it found. */
 function inset(side, i, x, show) {
-  const w = 270, h = 432, y = 92, P = film.rig[side], s = w / film.rig_size[0];
+  const w = 236, h = 377.6, y = 64, P = film.rig[side], s = w / film.rig_size[0];
   c.save();
   c.globalAlpha *= show;
   c.translate(0, (1 - show) * -26);
@@ -150,8 +150,11 @@ function inset(side, i, x, show) {
   if (now) { const r = Math.max(7, (film.ball * 913.6 / now[2]) * s + 4); c.strokeRect(now[0] - r, now[1] - r, 2 * r, 2 * r); }
   c.restore();
   c.fillStyle = "rgba(10,11,10,.85)";
-  c.fillRect(x, y, side === "left" ? 148 : 164, 34);
-  text(side === "left" ? "LEFT CAMERA" : "RIGHT CAMERA", x + 11, y + 23, { size: 15, weight: 700, width: 125 });
+  c.fillRect(x, y, 138, 34);
+  c.fillStyle = side === "left" ? "rgb(140,200,255)" : "rgb(255,200,110)";  // like its line of sight
+  c.fillRect(x, y, 5, 34);
+  // The film looks at the goal from the pitch, so the right-hand camera is on the left
+  text(side === "left" ? "CAMERA 2" : "CAMERA 1", x + 17, y + 23, { size: 15, weight: 700, width: 125 });
   c.restore();
 }
 
@@ -181,8 +184,8 @@ function theShot(t) {
     for (const d of [0, 9]) { const k = (since - d) / 26; if (k > 0 && k < 1) { c.globalAlpha = 1 - k; ring(x, 25 + 90 * out(k), GREEN, 4); c.globalAlpha = 1; } }
   }
   const show = ease((t - T.kick) / 0.5);
-  inset("left", i, W - 96 - 270 * 2 - 18, show);
-  inset("right", i, W - 96 - 270, show);
+  inset("right", i, W - 64 - 236 * 2 - 14, show);
+  inset("left", i, W - 64 - 236, show);
   // The call
   const v = out((since - 8) / 12);
   if (v > 0) {
@@ -195,7 +198,7 @@ function theShot(t) {
     c.fillStyle = GREEN;
     c.fillRect(96, 92, 9, 176);
     text("POINT", 136, 188, { size: 92, weight: 800, width: 125, color: GREEN });
-    text(`${inside.toFixed(1)} m inside the ${film.cross[0] > 0 ? "right" : "left"} post`, 139, 238, { size: 31 });
+    text(`${inside.toFixed(1)} m inside the post`, 139, 238, { size: 31 });
     c.restore();
   }
 }
