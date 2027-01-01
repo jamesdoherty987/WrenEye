@@ -207,6 +207,7 @@ class AlignFit:
     size: tuple[int, int]
     focal: float
     angles: str
+    found: int | None = None  # how many of the four posts the marks could be moved onto, if tried
 
 
 @dataclass
@@ -348,6 +349,7 @@ class WebSession:
                 "orient_right": self._orient.right.label(),
                 "align_step": step,
                 "align_counts": self.align.counts(),
+                "align_found": self._align_fit.found if self._align_fit is not None else None,
                 "call": {
                     "banner": self.call.banner,
                     "detail": self.call.detail,
@@ -1811,7 +1813,9 @@ class WebSession:
         else:
             self.align.near_r.append(pt)
         if self.align.complete:
-            self._align_fit = self._fit_align()
+            self._align_fit = fit = self._fit_align()
+            for name in ("far_l", "near_l", "far_r", "near_r"):  # show them where they are used
+                setattr(self.align, name, list(getattr(fit.clicks, name)))
 
         LOG.action(f"Align click {side} ({fx},{fy}) — {step.title}")
         self._push_state()
@@ -1820,10 +1824,10 @@ class WebSession:
     def _fit_align(self) -> AlignFit:
         """Work out the goal plane from the eight marks. Saves nothing."""
         with self._lock:
-            fl = self._frame_l
-            fr = self._frame_r
+            fl, fr = self._raw_pair or (None, None)
         if fl is None or fr is None:
             raise ValueError("No frame for plane snap")
+        fl, fr = undistort_pair(fl, fr)
         h, w = fl.shape[:2]
         hr, wr = fr.shape[:2]
         s = self._rig()
@@ -1833,7 +1837,9 @@ class WebSession:
         from wreneye import stereo_config as scfg
         from wreneye.app_common import lock_align_geometry
         from wreneye.cam_angles import angles_note, solve_rig_angles, stereo_projs
-        from wreneye.stereo_calibrate import make_proj_for_side
+        from wreneye.ortho_view import post_radius
+        from wreneye.post_marks import snap_all
+        from wreneye.stereo_calibrate import intrinsics_for_side, make_proj_for_side
         from wreneye.stereo_config import camera_positions
 
         focal = float(scfg.FOCAL_FX_SPEC)
@@ -1845,6 +1851,15 @@ class WebSession:
         pos_or = np.array([s.baseline_m / 2.0, 0.0, 0.0], dtype=np.float64)
         h_left = float(s.h_angle_deg)
         h_right = -abs(float(s.h_angle_deg))
+        Ks = (intrinsics_for_side("left", focal, w, h), intrinsics_for_side("right", focal, wr, hr))
+        snapped = self.align.to_state()
+        # Only on a full-size goal: the test rig's poles taper, so their edges aren't upright
+        found = snap_all((fl, fr), snapped, Ks, s.v_angle_deg, s.baseline_m, 2.0 * post_radius(True)) if s.gaa_goal else None
+        sides = dict(pos_l=pos_l, pos_r=pos_r, focal_l=focal, focal_r=focal, wh_l=(w, h), wh_r=(wr, hr))
+        if found and (solve_rig_angles(snapped, **sides) or not solve_rig_angles(clicks, **sides)):
+            clicks = snapped
+        elif found:
+            found = 0
         P1, P2 = stereo_projs(
             clicks, pos_l=pos_l, pos_r=pos_r, nominal=(h_left, h_right, s.v_angle_deg),
             focal_l=focal, focal_r=focal, wh_l=(w, h), wh_r=(wr, hr),
@@ -1855,13 +1870,10 @@ class WebSession:
         ok, snap_l, snap_r, note = lock_align_geometry(
             clicks, P1, P2, Po1, Po2, s.baseline_m, extend_up, None, None,
         )
-        angles = solve_rig_angles(
-            clicks, pos_l=pos_l, pos_r=pos_r, focal_l=focal, focal_r=focal,
-            wh_l=(w, h), wh_r=(wr, hr),
-        )
+        angles = solve_rig_angles(clicks, **sides)
         return AlignFit(
             ok=bool(ok), note=note or "", clicks=clicks, snap_l=snap_l, snap_r=snap_r,
-            size=(w, h), focal=focal, angles=angles_note(angles),
+            size=(w, h), focal=focal, angles=angles_note(angles), found=found,
         )
 
     def align_save(self) -> dict[str, Any]:
@@ -1869,7 +1881,7 @@ class WebSession:
             raise ValueError("Not in align mode")
         if not self.align.complete:
             raise align_need_more(self._align_step().detail)
-        fit = self._fit_align()
+        fit = self._align_fit or self._fit_align()
         if not fit.ok:
             raise align_need_more(fit.note or "Plane lock failed")
 
@@ -1900,7 +1912,9 @@ class WebSession:
         with self._lock:
             self.phase = "watching"
             self._align_fit = None
-        LOG.action(f"Plane saved → {path}", detail=f"{fit.angles} · {fit.note}")
+        LOG.action(f"Plane saved → {path}", detail=" · ".join(filter(None, (
+            fit.angles, None if fit.found is None else f"{fit.found} of 4 posts found in the picture", fit.note,
+        ))))
         self._push_state()
         return self.snapshot()
 

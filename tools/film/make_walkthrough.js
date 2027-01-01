@@ -109,17 +109,17 @@ const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
   await page.mouse.wheel(0, -900);
   await tap(page.getByRole("button", { name: /Stop practising/ }), 900);
 
-  say("3", "Say which goal it is", "A full-size GAA goal is already filled in.");
+  say("3", "Say which goal it is", "The sizes of a full-size GAA goal are built in.");
   await tap(page.locator('a[href="#setup"]').first(), 900);
   await tap("Next", 500);
   await tap("Next", 900);
   await tap(page.getByText("Full-size GAA").first(), 1700);
   await tap(page.getByRole("button", { name: /Save and continue/ }), 900);
 
-  say("4", "Mark the posts", "Tap each post twice in both pictures. A magnifier helps you land on it.");
+  say("4", "Mark the posts", "Tap each post twice in both pictures. The marks then move onto its edges by themselves.");
   await tap(page.getByRole("button", { name: /Start marking|Mark them again/ }), 900);
-  const marks = [["Left", 393, 1262], ["Left", 396, 806], ["Left", 316, 12], ["Left", 394, 142],
-    ["Right", 407, 1262], ["Right", 404, 806], ["Right", 484, 12], ["Right", 406, 142]];
+  const marks = [["Left", 393, 1262], ["Left", 396, 806], ["Left", 404, 136], ["Left", 449, 20],
+    ["Right", 407, 1262], ["Right", 404, 806], ["Right", 396, 136], ["Right", 351, 20]];
   for (const [side, x, y] of marks) {
     const b = await page.getByAltText(`${side} camera`).boundingBox();
     await glide(b.x + (x / 800) * b.width, b.y + (y / 1280) * b.height, 600);

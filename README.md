@@ -98,6 +98,8 @@ Send the last `rev` back as `after`: the answer comes when something changes, or
 
 **Frame rate:** the number at the top right is what the cameras are really delivering. The web app asks for up to 60 (`record_fps` in `wreneye.toml`, 10–120). If it stays well below that, give each camera its own USB port and add light: in the dark a camera slows down to expose for longer. Plug the laptop into its charger, as many slow down on battery.
 
+On a full-size goal the marks then move onto the edges of the posts by themselves, because a tap that is 2 pixels off puts the ball about 15 cm off at the line. Tap the two marks on a post as far apart as you can, and for the near post tap its inner edge.
+
 Mark the posts again whenever a camera moves, is swapped or is rotated (the app warns you about the last two). Each demo keeps its own marks in `exports/stereo/demo_planes/`, so practising never touches the real ones. Left and right are as seen standing behind the goal, facing the pitch.
 
 **Lens calibration** (optional, once per camera): every lens bends the picture a little, and **Settings → Lens calibration** measures by how much. Print the board on A4, stick it to something flat, press **Take the pictures for me** and hold it up to each camera: a picture is taken whenever the board is still and somewhere new, so nobody has to stay at the laptop. The squares show which parts of the picture it has been in. Then press **Measure** (under 1 px of error is good) and mark the posts again. If you printed a board before December 2026, print it again: its title covered some of the markers. **Practise with sample clips** goes through all of it without a camera or a board, and saves nothing.

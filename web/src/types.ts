@@ -108,6 +108,8 @@ export type SessionState = {
   orient_right: string;
   align_step: AlignStep | null;
   align_counts: Record<string, number>;
+  /** How many of the four posts the marks were moved onto, once all eight are in. Null if it wasn't tried. */
+  align_found?: number | null;
   call: CallState;
   board_detect: boolean;
   has_frames: boolean;
