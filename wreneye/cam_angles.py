@@ -99,7 +99,11 @@ def solve_rig_angles(
     right = solve_cam_angles(
         clicks.exact("far_r"), clicks.exact("near_r"), intrinsics_for_side("right", focal_r, *wh_r), pos_r,
     )
-    return None if left is None or right is None else (left, right)
+    if left is None or right is None:
+        return None
+    if clicks.near_edges:  # taken to be behind the goal, as Setup says
+        return left._replace(near_z=0.0), right._replace(near_z=0.0)
+    return left, right
 
 
 def cams_in_front(angles: tuple[CamAngles, CamAngles] | None) -> bool:

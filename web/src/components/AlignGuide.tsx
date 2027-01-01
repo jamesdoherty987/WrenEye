@@ -17,8 +17,8 @@ const TAPS = (["L", "R"] as const).flatMap((side) =>
 const TIPS: Record<string, string> = {
   "far-BOTTOM": "The far post is the one across the goal. Tap it low down, near the crossbar.",
   "far-TOP": "Same far post. Tap it as high up as you can see.",
-  "near-BOTTOM": "The near post is the one beside this camera. Tap its inner edge, where it meets the sky, as low as you can see it.",
-  "near-TOP": "Same edge, right up at the top of the picture. The further apart the two taps, the better.",
+  "near-BOTTOM": "The near post is the one beside this camera, coming in from the top of the picture. Tap its inner edge, right at the top.",
+  "near-TOP": "Same edge, as far from the last tap as you can still see it. The further apart, the better.",
 };
 
 /** The two posts with the four marks, showing which is next. */

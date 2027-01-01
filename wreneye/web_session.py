@@ -1855,6 +1855,7 @@ class WebSession:
         snapped = self.align.to_state()
         # Only on a full-size goal: the test rig's poles taper, so their edges aren't upright
         found = snap_all((fl, fr), snapped, Ks, s.v_angle_deg, s.baseline_m, 2.0 * post_radius(True)) if s.gaa_goal else None
+        clicks.near_edges = snapped.near_edges = bool(s.gaa_goal)  # where the page says to tap
         sides = dict(pos_l=pos_l, pos_r=pos_r, focal_l=focal, focal_r=focal, wh_l=(w, h), wh_r=(wr, hr))
         if found and (solve_rig_angles(snapped, **sides) or not solve_rig_angles(clicks, **sides)):
             clicks = snapped

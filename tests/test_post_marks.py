@@ -15,8 +15,8 @@ from wreneye.settings import get_settings
 
 K = np.array([[913.6, 0, 400], [0, 913.6, 640], [0, 0, 1.0]])
 TAPS = {  # down the far post, and along the inner edge of the near one
-    "far_l": [(393, 1262), (396, 815)], "near_l": [(404, 136), (449, 20)],
-    "far_r": [(407, 1262), (404, 815)], "near_r": [(396, 136), (351, 20)],
+    "far_l": [(393, 1262), (396, 815)], "near_l": [(449, 20), (404, 136)],
+    "far_r": [(407, 1262), (404, 815)], "near_r": [(351, 20), (396, 136)],
 }
 
 
@@ -66,6 +66,7 @@ def test_rough_taps_end_up_on_the_posts(clip):
             )
             assert better is not None, name
             moved.set_exact(name, better)
+        tapped.near_edges = moved.near_edges = True
         rough.append(error_cm(tapped, truth))
         snapped.append(error_cm(moved, truth))
     assert np.mean(rough) > 3 * np.mean(snapped)
@@ -83,6 +84,7 @@ def test_exact_marks_survive_saving_but_not_a_new_tap():
     clicks.set_exact("far_l", [(393.27, 1262.0), (395.61, 815.0)])
     again = plane.ClickState()
     again.load_dict(json.loads(json.dumps(clicks.to_dict())))
+    assert not again.near_edges
     assert again.exact("far_l") == [(393.27, 1262.0), (395.61, 815.0)]
     again.far_l[0] = (380, 1262)
     assert again.exact("far_l")[0] == (380, 1262)

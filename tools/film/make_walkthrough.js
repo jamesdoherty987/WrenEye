@@ -118,8 +118,8 @@ const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 
   say("4", "Mark the posts", "Tap each post twice in both pictures. The marks then move onto its edges by themselves.");
   await tap(page.getByRole("button", { name: /Start marking|Mark them again/ }), 900);
-  const marks = [["Left", 393, 1262], ["Left", 396, 806], ["Left", 404, 136], ["Left", 449, 20],
-    ["Right", 407, 1262], ["Right", 404, 806], ["Right", 396, 136], ["Right", 351, 20]];
+  const marks = [["Left", 393, 1262], ["Left", 396, 806], ["Left", 449, 20], ["Left", 404, 136],
+    ["Right", 407, 1262], ["Right", 404, 806], ["Right", 351, 20], ["Right", 396, 136]];
   for (const [side, x, y] of marks) {
     const b = await page.getByAltText(`${side} camera`).boundingBox();
     await glide(b.x + (x / 800) * b.width, b.y + (y / 1280) * b.height, 600);

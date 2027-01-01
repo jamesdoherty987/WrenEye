@@ -1984,6 +1984,8 @@ class ClickState:
         self.near_l: list[tuple[int, int]] = []
         self.near_r: list[tuple[int, int]] = []
         # Marks moved onto the post, to a fraction of a pixel: {"far_l": (the marks they go with, the better ones)}
+        # The near marks are on an edge of the post, which doesn't say which side of it the camera is on
+        self.near_edges = False
         self._exact: dict[str, tuple[list, list[tuple[float, float]]]] = {}
 
     def set_exact(self, name: str, points: list[tuple[float, float]]) -> None:
@@ -2186,6 +2188,8 @@ class ClickState:
         exact = {n: pts for n in self._exact if (pts := self.exact(n)) is self._exact[n][1]}
         if exact:
             out["exact"] = exact
+        if self.near_edges:
+            out["near_edges"] = True
         return out
 
     def load_dict(self, data: dict) -> None:
@@ -2193,6 +2197,7 @@ class ClickState:
         self.far_r = [(int(p[0]), int(p[1])) for p in data.get("far_right", [])]
         self.near_l = [(int(p[0]), int(p[1])) for p in data.get("near_left", [])]
         self.near_r = [(int(p[0]), int(p[1])) for p in data.get("near_right", [])]
+        self.near_edges = bool(data.get("near_edges"))
         self._exact = {}
         for name, points in (data.get("exact") or {}).items():
             if name in ("far_l", "far_r", "near_l", "near_r"):
