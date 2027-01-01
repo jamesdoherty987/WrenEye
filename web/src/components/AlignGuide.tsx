@@ -17,8 +17,8 @@ const TAPS = (["L", "R"] as const).flatMap((side) =>
 const TIPS: Record<string, string> = {
   "far-BOTTOM": "The far post is the one across the goal. Tap it low down, near the crossbar.",
   "far-TOP": "Same far post. Tap it as high up as you can see.",
-  "near-BOTTOM": "The near post is the one beside this camera, often just a sliver near the top.",
-  "near-TOP": "Same near post, a little further along. A few pixels apart is fine.",
+  "near-BOTTOM": "The near post is the one beside this camera, coming in from the top of the picture. Tap its inner edge, right at the top.",
+  "near-TOP": "Same edge, as far from the last tap as you can still see it. The further apart, the better.",
 };
 
 /** The two posts with the four marks, showing which is next. */
@@ -84,6 +84,7 @@ export function AlignGuide({
   if (!step) return null;
   const failed = count === 8 && !step.done;
   const tap = TAPS[count];
+  const found = state.align_found ?? null;
 
   return (
     <div className="flex flex-col gap-5">
@@ -125,7 +126,14 @@ export function AlignGuide({
           <div className="rise">
             <div className="display text-2xl text-pitch">All marks are in</div>
             <p className="mt-3 text-pretty text-paper/70">
-              The green and blue lines should sit on the two posts in both pictures. If they do, save.
+              {found === null
+                ? ""
+                : found === 4
+                ? "WrenEye has moved them onto the edges of the posts. "
+                : found
+                  ? `WrenEye moved ${found} of the 4 posts’ marks onto the edges. It couldn’t make out the rest, so those stay where you tapped. `
+                  : "WrenEye couldn’t make out the edges of the posts, so the marks stay where you tapped. "}
+              The green and blue lines should sit on the posts in both pictures. If they do, save.
             </p>
           </div>
         )}
@@ -222,8 +230,8 @@ export function CamPair({
 export function StalePosts() {
   return (
     <Notice tone="warn">
-      The cameras were swapped or turned since the posts were marked. Mark them again before trusting a
-      call.
+      The cameras were swapped or turned, or a lens was measured, since the posts were marked. Mark them again
+      before trusting a call.
     </Notice>
   );
 }

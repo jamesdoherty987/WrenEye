@@ -708,12 +708,13 @@ class Studio:
         r.use_border = r.use_crop_to_border = region is not None
         if region is not None:
             x0, y0, x1, y1 = region
-            r.border_min_x, r.border_max_x = x0 / self.w, x1 / self.w
-            r.border_min_y, r.border_max_y = 1 - y1 / self.h, 1 - y0 / self.h
+            # A quarter pixel over, so rounding down can't move or shrink it
+            r.border_min_x, r.border_max_x = ((v + 0.25) / self.w for v in (x0, x1))
+            r.border_min_y, r.border_max_y = ((self.h - v + 0.25) / self.h for v in (y1, y0))
         self.sc.frame_set(frame)
         r.filepath = str(self.tmp / "out.png")
         bpy.ops.render.render(write_still=True)
-        return cv2.imread(r.filepath)
+        return cv2.imread(r.filepath, cv2.IMREAD_UNCHANGED if r.film_transparent else cv2.IMREAD_COLOR)
 
     def region(self, at_points, pad):
         """Pixels covering these spheres (centre, radius), or None when out of shot."""
@@ -886,11 +887,14 @@ def marks():
 def write_test(folder, name, shot, flight, times, project):
     """shot.json: what the clip shows and the true flight, for wreneye/pitch_tests.py."""
     look = LOOKS[shot.look]
+    pace = float(np.hypot(shot.speed, (shot.x - shot.from_x) * shot.speed / shot.from_y))
+    if shot.drag:  # slower by the time it gets there
+        pace = float(np.linalg.norm(flight.at(flight.aim_t - 0.1) - flight.at(flight.aim_t - 0.12)) / 0.02)
     crossed = flight.cross is not None and flight.call() != "no_cross" and not shot.no_ball
     (folder / "shot.json").write_text(json.dumps({
         "id": name, "title": shot.title, "about": shot.about, "group": shot.group,
         "look": shot.look, "look_title": look.title, "place": look.place,
-        "speed_kmh": None if shot.no_ball else round(3.6 * float(np.hypot(shot.speed, (shot.x - shot.from_x) * shot.speed / shot.from_y))),
+        "speed_kmh": None if shot.no_ball else round(3.6 * pace),
         "call": "no_cross" if shot.no_ball else flight.call(),
         "limit": shot.limit, "no_ball": shot.no_ball,
         "fps": FPS, "frames": len(times),

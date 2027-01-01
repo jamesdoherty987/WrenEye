@@ -1,0 +1,239 @@
+<!doctype html>
+<!-- Draws the "how WrenEye works" film over the pictures from tools/render_explainer.py. Run by make_film.js. -->
+<meta charset="utf-8" />
+<style>
+  @font-face { font-family: Archivo; src: url(/font.woff2); font-weight: 100 900; font-stretch: 62% 125%; }
+  html, body { margin: 0; background: #0a0b0a; }
+  canvas { display: block; }
+</style>
+<canvas id="c" width="1920" height="1080"></canvas>
+<script>
+const W = 1920, H = 1080, FPS = 25;
+const GREEN = "#5fd68a", AMBER = "#f5b942", PAPER = "#f4f5f1", INK = "#0a0b0a";
+const c = document.getElementById("c").getContext("2d");
+const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
+const ease = (t) => { t = clamp(t); return t * t * (3 - 2 * t); };
+const out = (t) => 1 - (1 - clamp(t)) ** 3;
+const pic = {};
+let film, shotN, LEN, logo;
+
+const load = (name, url) => new Promise((ok, no) => { const i = new Image(); i.onload = () => { pic[name] = i; ok(); }; i.onerror = () => no(new Error("missing " + url)); i.src = url; });
+const num = (i) => String(i).padStart(4, "0");
+
+// Second each part starts
+const T = { wide: 0, camera: 4.6, shot: 10.4, plane: 13.2, kick: 16.4 };
+
+window.ready = (async () => {
+  film = await (await fetch("/film.json")).json();
+  shotN = film.shot_frames;
+  T.end = T.kick + shotN / FPS;
+  T.close = T.end + 2.6;
+  LEN = T.close + 2.8;
+  await Promise.all([document.fonts.load("800 60px Archivo"), document.fonts.load("500 30px Archivo"),
+    load("logo", "/logo.svg"), ...["wide", "camera", "shot"].map((n) => load(n, `/${n}.jpg`))]);
+  for (let i = 0; i < shotN; i++) await Promise.all(["shot", "left", "right"].map((n) => load(`${n}${i}`, `/${n}_${num(i)}.jpg`)));
+  return Math.round(LEN * FPS);
+})();
+
+// ── From metres to pixels ──
+const at = (P, [x, y, z]) => {
+  const [u, v, w] = P.map((r) => r[0] * x + r[1] * y + r[2] * z + r[3]);
+  return w > 0.05 ? [u / w, v / w, w] : null;
+};
+const view = (p) => at(film.views.shot, p);
+const path = (pts, close) => {
+  c.beginPath();
+  let on = false;
+  for (const p of pts) { if (!p) { on = false; continue; } on ? c.lineTo(p[0], p[1]) : c.moveTo(p[0], p[1]); on = true; }
+  if (close) c.closePath();
+};
+
+function text(s, x, y, { size = 34, weight = 500, width = 100, color = PAPER, align = "left", alpha = 1, spacing = 0 } = {}) {
+  c.save();
+  c.globalAlpha *= alpha;
+  c.font = `${weight} ${size}px Archivo`;
+  c.fontStretch = width > 110 ? "expanded" : "normal";
+  c.letterSpacing = `${spacing}px`;
+  c.textAlign = align;
+  c.fillStyle = color;
+  c.fillText(s, x, y);
+  c.restore();
+}
+
+/** A line of words low on the left, on a dark fade so it reads over anything. */
+function caption(t, from, to, head, line) {
+  const a = Math.min(ease((t - from) / 0.5), ease((to - t) / 0.4));
+  if (a <= 0) return;
+  c.save();
+  c.globalAlpha = a;
+  const g = c.createLinearGradient(0, H - 330, 0, H);
+  g.addColorStop(0, "rgba(10,11,10,0)");
+  g.addColorStop(1, "rgba(10,11,10,.86)");
+  c.fillStyle = g;
+  c.fillRect(0, H - 330, W, 330);
+  const up = (1 - out((t - from) / 0.7)) * 22;
+  c.fillStyle = GREEN;
+  c.fillRect(96, H - 172 + up, 6, 88);
+  text(head, 126, H - 130 + up, { size: 50, weight: 800, width: 125 });
+  text(line, 126, H - 88 + up, { size: 31, color: "rgba(244,245,241,.82)" });
+  c.restore();
+}
+
+/** A still picture with a slow push in. */
+function still(name, k, zoom = 0.06, [fx, fy] = [0.5, 0.5]) {
+  const s = 1 + zoom * k;
+  c.drawImage(pic[name], -(s - 1) * W * fx, -(s - 1) * H * fy, W * s, H * s);
+}
+
+/** What one goal camera can see: a fan from its lens. */
+function fan(side, grow) {
+  const s = side === "left" ? -1 : 1, P = film.rig[side], [w, h] = film.rig_size, eye = [s * film.half, 0, -0.05];
+  const M = P.map((r) => r.slice(0, 3)), inv = inverse(M);
+  const rays = [[0, 0], [w, 0], [w, h], [0, h]].map(([u, v]) => {
+    const d = inv.map((r) => r[0] * u + r[1] * v + r[2]), n = Math.hypot(...d);
+    return d.map((x) => x / n);
+  });
+  const far = rays.map((d) => view(eye.map((e, i) => e + d[i] * 10.5 * grow)));
+  const o = view(eye);
+  if (!o || far.some((p) => !p)) return;
+  const color = side === "left" ? "120,190,255" : "255,190,90";
+  for (let i = 0; i < 4; i++) {
+    path([o, far[i], far[(i + 1) % 4]], true);
+    c.fillStyle = `rgba(${color},.085)`;
+    c.fill();
+    path([o, far[i]]);
+    c.strokeStyle = `rgba(${color},.75)`;
+    c.lineWidth = 2;
+    c.stroke();
+  }
+  path(far, true);
+  c.stroke();
+}
+function inverse([[a, b, d], [e, f, g], [h, i, j]]) {
+  const A = f * j - g * i, B = -(e * j - g * h), C = e * i - f * h, D = a * A + b * B + d * C;
+  return [[A, -(b * j - d * i), b * g - d * f], [B, a * j - d * h, -(a * g - d * e)], [C, -(a * i - b * h), a * f - b * e]].map((r) => r.map((v) => v / D));
+}
+
+function goalPlane(grow, lit) {
+  const x = film.half, lo = film.bar, hi = lo + (film.post_top - lo) * grow;
+  path([[-x, lo, 0], [x, lo, 0], [x, hi, 0], [-x, hi, 0]].map(view), true);
+  c.fillStyle = `rgba(95,214,138,${0.2 + 0.16 * lit})`;
+  c.fill();
+  c.strokeStyle = GREEN;
+  c.lineWidth = 3;
+  c.stroke();
+  c.lineWidth = 1.2;
+  c.strokeStyle = "rgba(95,214,138,.45)";
+  for (let i = 1; i < 7; i++) { const p = -x + (2 * x * i) / 7; path([view([p, lo, 0]), view([p, hi, 0])]); c.stroke(); }
+  for (let y = lo + 1; y < hi; y += 1) { path([view([-x, y, 0]), view([x, y, 0])]); c.stroke(); }
+}
+
+function ring(p, r, color, width = 4) {
+  c.beginPath(); c.arc(p[0], p[1], r, 0, 7); c.strokeStyle = color; c.lineWidth = width; c.stroke();
+}
+
+/** One goal camera's own picture, with the ball it found. */
+function inset(side, i, x, show) {
+  const w = 270, h = 432, y = 92, P = film.rig[side], s = w / film.rig_size[0];
+  c.save();
+  c.globalAlpha *= show;
+  c.translate(0, (1 - show) * -26);
+  c.fillStyle = INK;
+  c.fillRect(x - 3, y - 3, w + 6, h + 6);
+  c.drawImage(pic[side + i], x, y, w, h);
+  c.save();
+  c.beginPath(); c.rect(x, y, w, h); c.clip();
+  const spot = (k) => { const q = at(P, film.path[k]); return q && q[0] > -80 && q[0] < 880 && q[1] > -80 && q[1] < 1360 ? [x + q[0] * s, y + q[1] * s, q[2]] : null; };
+  path(Array.from({ length: i + 1 }, (_, k) => spot(k)));
+  c.strokeStyle = AMBER; c.lineWidth = 2.5; c.stroke();
+  const now = spot(i);
+  if (now) { const r = Math.max(7, (film.ball * 913.6 / now[2]) * s + 4); c.strokeRect(now[0] - r, now[1] - r, 2 * r, 2 * r); }
+  c.restore();
+  c.fillStyle = "rgba(10,11,10,.85)";
+  c.fillRect(x, y, side === "left" ? 148 : 164, 34);
+  text(side === "left" ? "LEFT CAMERA" : "RIGHT CAMERA", x + 11, y + 23, { size: 15, weight: 700, width: 125 });
+  c.restore();
+}
+
+function theShot(t) {
+  const i = clamp(Math.floor((t - T.kick) * FPS), 0, shotN - 1), playing = t >= T.kick;
+  c.drawImage(playing ? pic["shot" + i] : pic.shot, 0, 0, W, H);
+  const crossed = playing && i >= film.cross_frame, since = (t - T.kick) * FPS - film.cross_frame;
+  const fans = ease((t - T.shot - 0.9) / 1.3) * (1 - 0.72 * ease((t - T.plane - 0.2) / 1)) * (1 - ease((t - T.kick + 0.4) / 0.6));
+  if (fans > 0.01) { c.save(); c.globalAlpha = Math.min(1, fans * 1.2); const g = out((t - T.shot - 0.9) / 1.5); fan("left", g); fan("right", g); c.restore(); }
+  const plane = out((t - T.plane) / 1.3);
+  if (plane > 0) goalPlane(plane, crossed ? Math.max(0, 1 - since / 30) : 0);
+  if (!playing) return;
+  // Lines of sight, the flight so far, and the ball
+  const pts = film.path.slice(0, i + 1).map(view), ball = pts[i];
+  if (!crossed || since < 8) for (const side of ["left", "right"]) {
+    const q = at(film.rig[side], film.path[i]);
+    if (!q || q[0] < 0 || q[0] > 800 || q[1] < 0 || q[1] > 1280) continue;
+    path([view([(side === "left" ? -1 : 1) * film.half, 0, -0.05]), ball]);
+    c.strokeStyle = side === "left" ? "rgba(140,200,255,.8)" : "rgba(255,200,110,.8)"; c.lineWidth = 2; c.setLineDash([9, 7]); c.stroke(); c.setLineDash([]);
+  }
+  path(pts); c.strokeStyle = "rgba(10,11,10,.55)"; c.lineWidth = 9; c.lineCap = "round"; c.stroke();
+  path(pts); c.strokeStyle = AMBER; c.lineWidth = 5; c.stroke();
+  if (ball) ring(ball, Math.max(13, (film.ball * 1500) / ball[2] + 7), AMBER, 3);
+  if (crossed) {
+    const x = view(film.cross);
+    ring(x, 25, GREEN, 5);
+    for (const d of [0, 9]) { const k = (since - d) / 26; if (k > 0 && k < 1) { c.globalAlpha = 1 - k; ring(x, 25 + 90 * out(k), GREEN, 4); c.globalAlpha = 1; } }
+  }
+  const show = ease((t - T.kick) / 0.5);
+  inset("left", i, W - 96 - 270 * 2 - 18, show);
+  inset("right", i, W - 96 - 270, show);
+  // The call
+  const v = out((since - 8) / 12);
+  if (v > 0) {
+    const inside = film.half - Math.abs(film.cross[0]) - film.ball;
+    c.save();
+    c.globalAlpha = v;
+    c.translate((1 - v) * -40, 0);
+    c.fillStyle = "rgba(10,11,10,.9)";
+    c.fillRect(96, 92, 470, 176);
+    c.fillStyle = GREEN;
+    c.fillRect(96, 92, 9, 176);
+    text("POINT", 136, 188, { size: 92, weight: 800, width: 125, color: GREEN });
+    text(`${inside.toFixed(1)} m inside the ${film.cross[0] > 0 ? "right" : "left"} post`, 139, 238, { size: 31 });
+    c.restore();
+  }
+}
+
+/** Draw the film at frame n. */
+window.draw = (n) => {
+  const t = n / FPS;
+  c.globalAlpha = 1;
+  c.fillStyle = INK;
+  c.fillRect(0, 0, W, H);
+  if (t < T.camera + 0.5) still("wide", t / 5, 0.09, [0.5, 0.42]);
+  if (t >= T.camera && t < T.shot + 0.5) { c.globalAlpha = ease((t - T.camera) / 0.5); still("camera", (t - T.camera) / 6, 0.08, [0.48, 0.55]); c.globalAlpha = 1; }
+  if (t >= T.shot) { c.globalAlpha = ease((t - T.shot) / 0.5); theShot(t); c.globalAlpha = 1; }
+
+  if (t < T.camera) {
+    const a = Math.min(ease((t - 0.3) / 0.6), ease((T.camera - t) / 0.4));
+    c.save(); c.globalAlpha = a;
+    const g = c.createLinearGradient(0, 0, 1300, 0);
+    g.addColorStop(0, "rgba(10,11,10,.8)"); g.addColorStop(1, "rgba(10,11,10,0)");
+    c.fillStyle = g; c.fillRect(0, 0, W, H);
+    c.drawImage(pic.logo, 96, 402, 154, 154 * pic.logo.height / pic.logo.width);
+    text("WRENEYE", 272, 476, { size: 92, weight: 800, width: 125 });
+    text("How two small cameras tell a point from a wide", 98, 566, { size: 40, color: "rgba(244,245,241,.88)" });
+    c.restore();
+  }
+  caption(t, T.camera + 0.4, T.shot, "A camera on each post", "Clamped just above the crossbar, looking up and across the goal.");
+  caption(t, T.shot + 0.6, T.plane, "Together they watch the air over the bar", "Both see the same ball from different sides, so its place can be worked out.");
+  caption(t, T.plane + 0.1, T.kick, "The posts mark the goal line", "Between them stands an invisible wall, as high as the ball can go.");
+  caption(t, T.kick + 0.2, T.kick + film.cross_frame / FPS + 0.2, "Both cameras follow the ball", "Every picture gives one more spot on its flight. Slowed down six times.");
+  caption(t, T.kick + film.cross_frame / FPS + 0.6, T.close, "The call comes from where it crossed", "The whole ball has to be inside the post for a point.");
+  if (t > T.close) {
+    const a = ease((t - T.close) / 0.6);
+    c.globalAlpha = a; c.fillStyle = INK; c.fillRect(0, 0, W, H);
+    c.drawImage(pic.logo, W / 2 - 110, 380, 220, 220 * pic.logo.height / pic.logo.width);
+    text("WRENEYE", W / 2, 590 + 40, { size: 84, weight: 800, width: 125, align: "center" });
+    text("Goal-line calls for GAA pitches", W / 2, 690, { size: 36, align: "center", color: "rgba(244,245,241,.75)" });
+    text("Pitch and shot are computer-made", W / 2, H - 70, { size: 22, align: "center", color: "rgba(244,245,241,.5)" });
+    c.globalAlpha = 1;
+  }
+};
+</script>

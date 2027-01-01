@@ -1983,6 +1983,22 @@ class ClickState:
         self.far_r: list[tuple[int, int]] = []
         self.near_l: list[tuple[int, int]] = []
         self.near_r: list[tuple[int, int]] = []
+        # Marks moved onto the post, to a fraction of a pixel: {"far_l": (the marks they go with, the better ones)}
+        # The near marks are on an edge of the post, which doesn't say which side of it the camera is on
+        self.near_edges = False
+        self._exact: dict[str, tuple[list, list[tuple[float, float]]]] = {}
+
+    def set_exact(self, name: str, points: list[tuple[float, float]]) -> None:
+        """Put `name` ("far_l", ...) at `points`, and remember them to a fraction of a pixel."""
+        whole = [(round(x), round(y)) for x, y in points]
+        setattr(self, name, whole)
+        self._exact[name] = (list(whole), [(float(x), float(y)) for x, y in points])
+
+    def exact(self, name: str) -> list:
+        """The marks as exactly as they are known. Ones moved by hand since count as they are."""
+        marks = getattr(self, name)
+        whole, points = self._exact.get(name, (None, None))
+        return points if whole is not None and whole == [tuple(m) for m in marks[:2]] else marks
 
     def both_posts_ready(self) -> bool:
         return (
@@ -2163,18 +2179,31 @@ class ClickState:
         return debug_lines
 
     def to_dict(self) -> dict:
-        return {
+        out: dict = {
             "far_left": self.far_l,
             "far_right": self.far_r,
             "near_left": self.near_l,
             "near_right": self.near_r,
         }
+        exact = {n: pts for n in self._exact if (pts := self.exact(n)) is self._exact[n][1]}
+        if exact:
+            out["exact"] = exact
+        if self.near_edges:
+            out["near_edges"] = True
+        return out
 
     def load_dict(self, data: dict) -> None:
         self.far_l = [(int(p[0]), int(p[1])) for p in data.get("far_left", [])]
         self.far_r = [(int(p[0]), int(p[1])) for p in data.get("far_right", [])]
         self.near_l = [(int(p[0]), int(p[1])) for p in data.get("near_left", [])]
         self.near_r = [(int(p[0]), int(p[1])) for p in data.get("near_right", [])]
+        self.near_edges = bool(data.get("near_edges"))
+        self._exact = {}
+        for name, points in (data.get("exact") or {}).items():
+            if name in ("far_l", "far_r", "near_l", "near_r"):
+                points = [(float(p[0]), float(p[1])) for p in points]
+                if [(round(x), round(y)) for x, y in points] == getattr(self, name)[:2]:
+                    self._exact[name] = (getattr(self, name)[:2], points)
 
 
 # ─── Ball (YOLO + triangulation vs the Z=0 plane) ────────────────────────────

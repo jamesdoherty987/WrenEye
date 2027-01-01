@@ -418,6 +418,7 @@ def _clicks_for_frame_size(
     if abs(sx - 1.0) < 1e-6 and abs(sy - 1.0) < 1e-6:
         return clicks
     out = plane.ClickState()
+    out.near_edges = clicks.near_edges
     out.far_l = _scale_click_pts(clicks.far_l, sx, sy)
     out.near_l = _scale_click_pts(clicks.near_l, sx, sy)
     out.far_r = _scale_click_pts(clicks.far_r, sx, sy)

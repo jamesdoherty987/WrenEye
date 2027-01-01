@@ -19,6 +19,9 @@ _PREFERRED = (
 )
 
 
+LENS_PRACTICE = "lens_practice"
+
+
 @dataclass(frozen=True)
 class DemoClip:
     """One stereo demo folder: samples/<name>/{left,right}.mp4."""
@@ -132,7 +135,15 @@ def demo_paths(name: str | None = None) -> tuple[Path, Path] | None:
     return demos[0].left, demos[0].right
 
 
+def lens_practice() -> DemoClip | None:
+    """Clips of a printed board, for trying out lens calibration. Not a shot, so not in the list."""
+    d = DemoClip(name=LENS_PRACTICE, path=SAMPLES / "calibration")
+    return d if d.left.is_file() and d.right.is_file() else None
+
+
 def get_demo(name: str | None = None) -> DemoClip | None:
+    if name == LENS_PRACTICE:
+        return lens_practice()
     demos = list_demos()
     if not demos:
         return None

@@ -62,6 +62,25 @@ all of them, and `results/` a finished run. The same script makes any that are m
 python tools/render_pitch_demo.py
 ```
 
+## The calibration clips
+
+`calibration/` is what **Settings → Lens calibration → Practise with sample clips** opens: a made board
+held up to two cameras whose lenses bend the picture. `truth.json` holds the lenses they were made with,
+so the app can say how close it came.
+
+```bash
+python tools/render_calibration.py                      # the board, both cameras
+python tools/render_calibration.py --shots --out lens   # six of the test shots, through the same lenses
+```
+
+## The films
+
+`tools/render_explainer.py --out film` renders the pictures for the "how it works" film, and
+`node tools/film/make_film.js film how-it-works.mp4` adds the words and drawings.
+`node tools/film/make_walkthrough.js set-up.mp4 http://127.0.0.1:8787` films the web app being set up, from
+opening the clip to the first call. Run that against a copy of WrenEye, as it marks the posts and changes
+the goal setting. Both need Playwright, ffmpeg and `npm install` in `web/`.
+
 ## Add another
 
 Put `left.mp4`, `right.mp4`, `meta.json` and `expected.json` in `samples/demo_<call>/`

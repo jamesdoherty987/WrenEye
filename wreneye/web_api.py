@@ -22,10 +22,10 @@ from pydantic import BaseModel, Field
 
 from wreneye import clip_catalog, labels_store, pitch_tests, train_annot
 from wreneye.charuco_board import (
+    board_is_current,
     BoardConfig,
     detect_board,
     save_board_png,
-    save_side_to_store,
     solve_intrinsics_charuco,
 )
 from wreneye.compute import (
@@ -33,10 +33,11 @@ from wreneye.compute import (
     describe_compute,
     warn_cpu_torch_with_nvidia,
 )
-from wreneye.demo_clip import list_demos
+from wreneye.demo_clip import lens_practice, list_demos
 from wreneye.event_pipeline import EVENTS_DIR, SAVED_DIR
 from wreneye.fsio import is_inside
-from wreneye.lens_calib import MIN_CAPTURES, load_lens_calib
+from wreneye.lens_calib import MIN_CAPTURES, load_saved_lenses
+from wreneye.lens_capture import side_name
 from wreneye.referee import qr_png
 from wreneye.settings import (
     CONFIG_UI_KEYS,
@@ -106,11 +107,6 @@ async def _own_page_only(request, call_next):
             },
         )
     return await call_next(request)
-
-
-# Per-side lens capture buffers (in-memory)
-_lens_caps: dict[str, list] = {"left": [], "right": []}
-_lens_lock = threading.Lock()
 
 
 # —— helpers ——
@@ -840,8 +836,8 @@ def board_info():
     png = EXPORTS / "charuco" / "charuco_board.png"
     return {
         "config": cfg.to_dict(),
-        "exists": png.is_file(),
-        "path": str(png) if png.is_file() else None,
+        "exists": board_is_current(png),
+        "path": str(png) if board_is_current(png) else None,
         "min_captures": MIN_CAPTURES,
     }
 
@@ -856,7 +852,7 @@ def board_generate():
 @app.get("/api/calib/board/image")
 def board_image():
     png = EXPORTS / "charuco" / "charuco_board.png"
-    if not png.is_file():
+    if not board_is_current(png):
         save_board_png(png)
     return FileResponse(png, media_type="image/png")
 
@@ -878,62 +874,66 @@ def board_detect_once(side: str = "left"):
 
 @app.post("/api/calib/lens/capture")
 def lens_capture(side: str = "left"):
-    side = "left" if side.lower().startswith("l") else "right"
-    frame = SESSION.capture_for_lens(side)
-    det = detect_board(frame, draw=False)
-    if not det.found:
+    side = side_name(side)
+    n = SESSION.lens_pictures.add(side, SESSION.capture_for_lens(side))
+    if n is None:
         raise BOARD_NOT_FOUND
-    with _lens_lock:
-        _lens_caps[side].append(frame)
-        n = len(_lens_caps[side])
     LOG.action(f"Lens capture {side}: {n}/{MIN_CAPTURES}")
     return _ok({"side": side, "count": n, "need": MIN_CAPTURES, "ready": n >= MIN_CAPTURES})
 
 
+@app.post("/api/calib/lens/auto")
+def lens_auto(on: bool = True):
+    """Take the pictures without anyone at the computer, whenever the board is still."""
+    if on and not SESSION.source_ready:
+        raise ValueError("Turn on the cameras first")
+    SESSION.lens_pictures.auto = on
+    LOG.action("Taking lens pictures by itself" if on else "Stopped taking lens pictures")
+    return _ok(lens_status())
+
+
+@app.post("/api/calib/practice")
+def lens_practice_mode(on: bool = True):
+    """Open or close the clips of a made board, for trying out lens calibration."""
+    if on and lens_practice() is None:
+        raise HTTPException(404, "The practice clips aren't installed")
+    SESSION.practise_lens(on)
+    return _ok(lens_status())
+
+
 @app.get("/api/calib/lens/status")
 def lens_status():
-    store = load_lens_calib()
-    with _lens_lock:
-        counts = {k: len(v) for k, v in _lens_caps.items()}
+    saved = load_saved_lenses()
     return {
-        "captures": counts,
-        "need": MIN_CAPTURES,
-        "summary": store.summary(),
-        "path": str(store.path) if store.path else None,
+        **SESSION.lens_pictures.status(),
+        "summary": saved.summary(),
+        "path": str(saved.path) if saved.path else None,
+        "practice": SESSION.practising_lens,
+        "can_practise": lens_practice() is not None,
     }
 
 
 @app.post("/api/calib/lens/reset")
 def lens_reset(side: str | None = None):
-    with _lens_lock:
-        if side:
-            key = "left" if side.lower().startswith("l") else "right"
-            _lens_caps[key] = []
-        else:
-            _lens_caps["left"] = []
-            _lens_caps["right"] = []
+    SESSION.lens_pictures.clear(side)
     return _ok(lens_status())
 
 
 @app.post("/api/calib/lens/solve")
 def lens_solve(side: str = "left"):
-    side = "left" if side.lower().startswith("l") else "right"
-    with _lens_lock:
-        frames = list(_lens_caps[side])
+    side = side_name(side)
+    frames = SESSION.lens_pictures.frames(side)
     if len(frames) < MIN_CAPTURES:
         raise ValueError(f"Need ≥{MIN_CAPTURES} captures for {side}, have {len(frames)}")
     try:
         intr = solve_intrinsics_charuco(frames, side=side)
     except RuntimeError as exc:
         raise ValueError(str(exc)) from exc
-    path = save_side_to_store(intr)
-    LOG.action(f"Lens calib {side} RMS={intr.rms:.3f}px → {path}")
+    used = SESSION.use_measured_lens(intr)
+    LOG.action(f"Lens calib {side} RMS={intr.rms:.3f}px" + (" (practice, not saved)" if used["practice"] else ""))
     return _ok({
-        "side": side,
-        "rms": intr.rms,
-        "path": str(path),
-        "width": intr.image_width,
-        "height": intr.image_height,
+        "side": side, "rms": intr.rms, "focal": float(intr.camera_matrix[0, 0]),
+        "width": intr.image_width, "height": intr.image_height, **used,
     })
 
 
