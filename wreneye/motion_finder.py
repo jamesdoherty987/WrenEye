@@ -15,6 +15,7 @@ from typing import Sequence
 import cv2
 import numpy as np
 
+from wreneye import stereo_plane_calib as plane
 from wreneye.flight_fit import Goal, focal_px, one_ball
 
 STEP = 4                 # background maths runs on every 4th pixel's worth of noise
@@ -222,8 +223,8 @@ class _Rig:
         return len(both) ** 0.5 * fall * inward * float(np.exp(-off / 8 - 2 * abs(big)))
 
     def lone_score(self, side: int, a: dict) -> float:
-        # Only the ball's size matters here, not the posts
-        path = one_ball(side, [a.get(i) for i in range(max(a) + 1)], self.P[side], Goal(0.0, 0.0, self.radius), fps=self.fps, wh=self.wh)
+        goal = Goal(abs(float(self.pos[side][0])), float(plane.POST_WIDTH_M), self.radius)
+        path = one_ball(side, [a.get(i) for i in range(max(a) + 1)], self.P[side], goal, fps=self.fps, wh=self.wh)
         if path is None:
             return 0.0
         size = [self._size_off(side, a[i], xyz) for i, xyz in path.items()]

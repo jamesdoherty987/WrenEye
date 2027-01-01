@@ -1879,7 +1879,7 @@ def decide_from_dets(
         verdict = judge(
             [fd.det_l for fd in dets], [fd.det_r for fd in dets], P1, P2,
             Goal(0.5 * call_baseline, float(plane.POST_WIDTH_M), float(plane.BALL_RADIUS_M)),
-            fps=float(fps or TUNED_FPS), wh=wh,
+            fps=float(fps or TUNED_FPS), wh=wh, **({"mark_px": align_clicks.doubt_px()} if align_clicks is not None else {}),
         )
     if verdict is not None:
         final = _call_to_event(verdict.call) or EventCall.NO_CROSS
