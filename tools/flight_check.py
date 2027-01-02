@@ -28,7 +28,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from wreneye.flight_fit import Goal, focal_px, visible
+from scorejury.flight_fit import Goal, focal_px, visible
 
 HALF, POST_W, BALL_R, POST_TOP = 3.25, 0.15, 0.11, 8.38   # the goal as the cameras measure it
 G = 9.81
@@ -97,8 +97,8 @@ def fly(kick: Kick, before: float = 0.9, after: float = 0.7) -> tuple[np.ndarray
 
 def _marked(data: dict, s, off: np.ndarray | None = None, snapped: bool = False):
     """The cameras as the app works them out from marked posts, each mark moved by off (pixels)."""
-    from wreneye import stereo_plane_calib as plane
-    from wreneye.web_session import rig_cameras
+    from scorejury import stereo_plane_calib as plane
+    from scorejury.web_session import rig_cameras
 
     clicks = plane.ClickState()
     clicks.load_dict(data.get("clicks") or {})
@@ -114,7 +114,7 @@ def _marked(data: dict, s, off: np.ndarray | None = None, snapped: bool = False)
 @lru_cache(maxsize=1)
 def rig():
     """The Tests page's goal: cameras worked out from its marked posts."""
-    from wreneye.settings import AppSettings, apply_settings, resolve_goal_rig
+    from scorejury.settings import AppSettings, apply_settings, resolve_goal_rig
 
     s = AppSettings()
     baseline, behind, _ = resolve_goal_rig(s, gaa_goal=True)
@@ -166,7 +166,7 @@ def _sighting(P, pos, at, rng, noise: float, missed: float):
 
 
 def check(job: tuple[int, int, float, float, float, float]) -> dict:
-    from wreneye.event_pipeline import FrameDet, decide_from_dets
+    from scorejury.event_pipeline import FrameDet, decide_from_dets
 
     seed, i, fps, noise, missed, marks = job
     P1, P2, pos_l, pos_r, clicks, baseline, data, settings = rig()

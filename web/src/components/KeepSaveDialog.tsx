@@ -5,7 +5,7 @@ import { LABELS, callInfo, normalizeCall, placeTitle } from "../callLabels";
 import { useRun } from "../lib/toast";
 import { Button, Dialog, cx } from "./ui";
 
-const LAST_PLACE = "wreneye_last_place";
+const LAST_PLACE = "scorejury_last_place";
 
 export function Choice({
   on,
@@ -132,14 +132,14 @@ export function KeepSaveDialog({
           </div>
           <p className="mt-2 text-[13px] text-paper/60">
             {!truth
-              ? `WrenEye said ${callInfo(call).title.toLowerCase()}. Not sure? Leave this and label it later in Clips.`
+              ? `Scorejury said ${callInfo(call).title.toLowerCase()}. Not sure? Leave this and label it later in Clips.`
               : truth === "no_ball"
                 ? "Clips with no ball teach the ball finder what to ignore."
                 : example
                   ? "Saved as a labelled clip."
                   : truth === auto
                     ? "Saved as a correct call."
-                    : `Saved as a wrong call. WrenEye said ${callInfo(call).title.toLowerCase()}.`}
+                    : `Saved as a wrong call. Scorejury said ${callInfo(call).title.toLowerCase()}.`}
           </p>
         </fieldset>
 

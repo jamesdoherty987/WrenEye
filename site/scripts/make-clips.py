@@ -1,7 +1,7 @@
 """Makes the landing page's clips from the rendered pitch shots.
 
 The main four are filmed again at 1080p, the rest use the videos in samples/pitch_tests/.
-WrenEye's own tracking, from the saved test run, is drawn on top, and the clip slows
+Scorejury's own tracking, from the saved test run, is drawn on top, and the clip slows
 down as the ball reaches the goal line.
 
     pip install bpy opencv-python-headless
@@ -20,7 +20,7 @@ SITE = Path(__file__).resolve().parents[1]
 ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 ap.add_argument("only", nargs="*", help="shot ids (default: all)")
 ap.add_argument("--repo", type=Path, default=SITE.parent)
-ap.add_argument("--work", type=Path, default=Path("/tmp/wreneye-clips"), help="where the 1080p films are kept")
+ap.add_argument("--work", type=Path, default=Path("/tmp/scorejury-clips"), help="where the 1080p films are kept")
 ap.add_argument("--render", action="store_true")
 args = ap.parse_args()
 

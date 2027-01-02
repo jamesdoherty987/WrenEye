@@ -24,7 +24,7 @@ from pathlib import Path
 import cv2
 from ultralytics import YOLO
 
-from wreneye.auto_exposure import SoftwareAutoExposure, read_frame, try_set
+from scorejury.auto_exposure import SoftwareAutoExposure, read_frame, try_set
 
 
 # --- settings ---
@@ -38,7 +38,7 @@ JPEG_QUALITY = 90
 
 FRAME_WIDTH = 1280
 FRAME_HEIGHT = 720
-WINDOW_NAME = "Wreneye Football Detect — Q quit"
+WINDOW_NAME = "Scorejury Football Detect — Q quit"
 
 
 def camera_backends() -> list[tuple[str, int]]:

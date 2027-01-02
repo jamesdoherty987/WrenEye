@@ -7,11 +7,11 @@ import cv2
 import numpy as np
 import pytest
 
-from wreneye import lens_calib, web_session
-from wreneye import stereo_plane_calib as plane
-from wreneye.demo_clip import get_demo
-from wreneye.post_marks import far_width, snap_marks
-from wreneye.settings import get_settings
+from scorejury import lens_calib, web_session
+from scorejury import stereo_plane_calib as plane
+from scorejury.demo_clip import get_demo
+from scorejury.post_marks import far_width, snap_marks
+from scorejury.settings import get_settings
 
 K = np.array([[913.6, 0, 400], [0, 913.6, 640], [0, 0, 1.0]])
 TAPS = {  # down the far post, and along the inner edge of the near one

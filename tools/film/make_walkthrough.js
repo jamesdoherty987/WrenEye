@@ -1,6 +1,6 @@
 // Films the app being set up, from opening it to the first call.
 //   node tools/film/make_walkthrough.js <out.mp4> [http://127.0.0.1:8787]
-// Run it against a copy of WrenEye: it marks posts and changes the goal setting.
+// Run it against a copy of Scorejury: it marks posts and changes the goal setting.
 // Needs Playwright and ffmpeg.
 const { chromium } = require("playwright");
 const fs = require("fs"), os = require("os"), path = require("path"), { execFileSync } = require("child_process");
@@ -82,7 +82,7 @@ const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
   await sleep(2200);
   await tap(page.getByRole("button", { name: /Practise on a demo clip/ }), 2200);
 
-  say("2", "Print the board and hold it up", "Every lens bends the picture a little. In Settings, WrenEye measures by how much.");
+  say("2", "Print the board and hold it up", "Every lens bends the picture a little. In Settings, Scorejury measures by how much.");
   await tap(page.locator('a[href="#settings"]').first(), 900);
   await tap(page.getByRole("button", { name: /Lens calibration/ }), 1800);
   await tap(page.getByRole("button", { name: /Practise with sample clips/ }), 1600);
@@ -149,7 +149,7 @@ const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
   // Lay each picture over its words, at a steady rate
   const draw = await chromium.launch();
   const p2 = await draw.newPage({ viewport: { width: 1920, height: 1080 } });
-  const font = path.join(process.env.WRENEYE_WEB || path.join(__dirname, "../../web"), "node_modules/@fontsource-variable/archivo/files/archivo-latin-standard-normal.woff2");
+  const font = path.join(process.env.SCOREJURY_WEB || path.join(__dirname, "../../web"), "node_modules/@fontsource-variable/archivo/files/archivo-latin-standard-normal.woff2");
   const strip = async (n, [head, line], file) => {
     await p2.setContent(`<style>@font-face{font-family:A;src:url(data:font/woff2;base64,${fs.readFileSync(font).toString("base64")});font-weight:100 900;font-stretch:62% 125%}
       body{margin:0;background:#0a0b0a;color:#f4f5f1;font-family:A;height:101px;display:flex;align-items:center;gap:26px;padding:0 40px;border-top:2px solid #2a2f2a;box-sizing:border-box}

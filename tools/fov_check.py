@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Check whether Wreneye's capture mode keeps the lens FOV.
+Check whether Scorejury's capture mode keeps the lens FOV.
 
 OV9281 datasheet: 70° H @ 1280×800. VGA 640×480 is often a *center crop*
 (not binning) → roughly half the FOV. That would explain needing a huge
@@ -25,11 +25,11 @@ from pathlib import Path
 
 import cv2
 
-# Datasheet numbers from wreneye.toml [lens]
+# Datasheet numbers from scorejury.toml [lens]
 FULL_W, FULL_H = 1280, 800
 HFOV_FULL = 70.0
 VFOV_FULL = 47.3
-# Previous Wreneye default (center crop) — compare against full sensor
+# Previous Scorejury default (center crop) — compare against full sensor
 APP_W, APP_H = 640, 480
 
 
@@ -97,7 +97,7 @@ def grab_mode(device: str, w: int, h: int):
 
 
 def main() -> int:
-    p = argparse.ArgumentParser(description="Compare FOV at Wreneye vs full resolution")
+    p = argparse.ArgumentParser(description="Compare FOV at Scorejury vs full resolution")
     p.add_argument("--device", required=True, help="Index or /dev/videoN")
     p.add_argument(
         "--out-dir",
@@ -110,11 +110,11 @@ def main() -> int:
 
     print(f"Device {args.device!r}")
     print(f"Datasheet full: {FULL_W}×{FULL_H}  HFOV≈{HFOV_FULL}°  VFOV≈{VFOV_FULL}°")
-    print(f"Wreneye open:   {APP_W}×{APP_H}  (DEFAULT_CAM_W/H)\n")
+    print(f"Scorejury open:   {APP_W}×{APP_H}  (DEFAULT_CAM_W/H)\n")
 
     results = []
     for label, tw, th in (
-        ("wreneye", APP_W, APP_H),
+        ("scorejury", APP_W, APP_H),
         ("full", FULL_W, FULL_H),
     ):
         print(f"Trying {label} request {tw}×{th} …")
@@ -139,7 +139,7 @@ def main() -> int:
         if w0 < w1 or h0 < h1:
             print(
                 "Look at the two JPEGs side by side (same aim).\n"
-                "  • If wreneye_*.jpg is ZOOMED vs full_*.jpg → FOV is cropped;\n"
+                "  • If scorejury_*.jpg is ZOOMED vs full_*.jpg → FOV is cropped;\n"
                 "    fix is open at 1280×800 (or 640×400 binning if the UVC\n"
                 "    firmware exposes it), not tilt harder.\n"
                 "  • If they show the SAME scene width → FOV is kept (scaled);\n"

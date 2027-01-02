@@ -25,7 +25,7 @@ const shot = (id: keyof typeof clips, title: string, detail: string): Shot => ({
   callAt: clips[id].callAt,
 });
 
-/** Distances are what WrenEye measured in these computer-made shots. Left and right are as seen in the clip. */
+/** Distances are what Scorejury measured in these computer-made shots. Left and right are as seen in the clip. */
 export const HERO_SHOTS = [
   shot("light_sunset_point", "Point", "1.9 m inside the right post"),
   shot("out_by_8", "Wide", "7 cm outside the left post"),

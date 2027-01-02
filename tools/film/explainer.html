@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- Draws the "how WrenEye works" film over the pictures from tools/render_explainer.py. Run by make_film.js. -->
+<!-- Draws the "how Scorejury works" film over the pictures from tools/render_explainer.py. Run by make_film.js. -->
 <meta charset="utf-8" />
 <style>
   @font-face { font-family: Archivo; src: url(/font.woff2); font-weight: 100 900; font-stretch: 62% 125%; }
@@ -219,8 +219,8 @@ window.draw = (n) => {
     const g = c.createLinearGradient(0, 0, 1300, 0);
     g.addColorStop(0, "rgba(10,11,10,.8)"); g.addColorStop(1, "rgba(10,11,10,0)");
     c.fillStyle = g; c.fillRect(0, 0, W, H);
-    c.drawImage(pic.logo, 96, 402, 154, 154 * pic.logo.height / pic.logo.width);
-    text("WRENEYE", 272, 476, { size: 92, weight: 800, width: 125 });
+    c.drawImage(pic.logo, 98, 396, 62, 62 * pic.logo.height / pic.logo.width);
+    text("SCOREJURY", 190, 476, { size: 92, weight: 800, width: 125 });
     text("How two small cameras tell a point from a wide", 98, 566, { size: 40, color: "rgba(244,245,241,.88)" });
     c.restore();
   }
@@ -232,8 +232,8 @@ window.draw = (n) => {
   if (t > T.close) {
     const a = ease((t - T.close) / 0.6);
     c.globalAlpha = a; c.fillStyle = INK; c.fillRect(0, 0, W, H);
-    c.drawImage(pic.logo, W / 2 - 110, 380, 220, 220 * pic.logo.height / pic.logo.width);
-    text("WRENEYE", W / 2, 590 + 40, { size: 84, weight: 800, width: 125, align: "center" });
+    c.drawImage(pic.logo, W / 2 - 52, 372, 104, 104 * pic.logo.height / pic.logo.width);
+    text("SCOREJURY", W / 2, 590 + 40, { size: 84, weight: 800, width: 125, align: "center" });
     text("Goal-line calls for GAA pitches", W / 2, 690, { size: 36, align: "center", color: "rgba(244,245,241,.75)" });
     text("Pitch and shot are computer-made", W / 2, H - 70, { size: 22, align: "center", color: "rgba(244,245,241,.5)" });
     c.globalAlpha = 1;

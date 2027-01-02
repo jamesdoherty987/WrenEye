@@ -10,12 +10,12 @@ import math
 import numpy as np
 import pytest
 
-from wreneye import event_pipeline as ev
-from wreneye import stereo_config as cfg
-from wreneye import stereo_plane_calib as plane
-from wreneye.cam_angles import stereo_projs
-from wreneye.ortho_view import build_scene
-from wreneye.settings import AppSettings, apply_settings
+from scorejury import event_pipeline as ev
+from scorejury import stereo_config as cfg
+from scorejury import stereo_plane_calib as plane
+from scorejury.cam_angles import stereo_projs
+from scorejury.ortho_view import build_scene
+from scorejury.settings import AppSettings, apply_settings
 
 W, H = 800, 1280
 

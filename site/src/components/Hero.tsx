@@ -17,7 +17,7 @@ export function Hero() {
         </h1>
         <div className="hero-in [--d:90ms]">
           <p className="max-w-lg text-[17px] leading-relaxed text-pretty text-white/70">
-            WrenEye is Hawk-Eye for the club ground. Two cameras on the posts call every shot at goal, with the replay
+            Scorejury is Hawk-Eye for the club ground. Two cameras on the posts call every shot at goal, with the replay
             at the sideline in seconds.
           </p>
           <div className="mt-6 flex flex-wrap items-center gap-x-7 gap-y-3">

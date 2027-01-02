@@ -15,7 +15,7 @@ def main() -> int:
     if len(sys.argv) == 1:
         sys.argv.append("demo_goal")
     sys.argv[0] = str(_RUN_DEMO)
-    spec = importlib.util.spec_from_file_location("wreneye_run_demo", _RUN_DEMO)
+    spec = importlib.util.spec_from_file_location("scorejury_run_demo", _RUN_DEMO)
     if spec is None or spec.loader is None:
         print(f"ERROR: cannot load {_RUN_DEMO}", file=sys.stderr)
         return 1

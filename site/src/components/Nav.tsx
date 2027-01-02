@@ -26,7 +26,7 @@ export function Nav() {
       )}
     >
       <nav aria-label="Main" className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-6 px-5 sm:h-[72px] sm:px-8">
-        <a href="/" aria-label="WrenEye home">
+        <a href="/" aria-label="Scorejury home">
           <Logo />
         </a>
         <ul className="ml-auto hidden items-center gap-1 lg:flex">

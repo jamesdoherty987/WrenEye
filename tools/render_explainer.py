@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Render the pictures behind the "how WrenEye works" film: the goal, a
+Render the pictures behind the "how Scorejury works" film: the goal, a
 camera up close on its post, then one shot in slow motion with what both goal
 cameras saw. tools/film/ draws the goal plane, tracking and words on top.
 

@@ -43,7 +43,7 @@ NEGATIVE_PREFIX = "negative"
 DEFAULT_SPEED = 0.5
 SEEK_SECONDS = 1.0
 JPEG_QUALITY = 95
-WINDOW_NAME = "Wreneye Review — SPACE ball | N negative | A/D seek | Q quit"
+WINDOW_NAME = "Scorejury Review — SPACE ball | N negative | A/D seek | Q quit"
 
 
 def ensure_output_dir(path: Path) -> None:

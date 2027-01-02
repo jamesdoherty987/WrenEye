@@ -7,13 +7,13 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from wreneye import lens_calib, web_api
-from wreneye.charuco_board import (
+from scorejury import lens_calib, web_api
+from scorejury.charuco_board import (
     BoardConfig, board_is_current, detect_board, generate_board_image, save_board_png, solve_intrinsics_charuco,
 )
-from wreneye.demo_clip import LENS_PRACTICE
-from wreneye.lens_calib import CamIntrinsics, LensStore
-from wreneye.lens_capture import AUTO_CAPTURES, LensPictures, lens_difference
+from scorejury.demo_clip import LENS_PRACTICE
+from scorejury.lens_calib import CamIntrinsics, LensStore
+from scorejury.lens_capture import AUTO_CAPTURES, LensPictures, lens_difference
 
 W, H = 800, 1280
 K = np.array([[921.0, 0, 409], [0, 920.0, 631], [0, 0, 1]])
@@ -101,8 +101,8 @@ def test_pictures_are_taken_when_the_board_is_still_and_somewhere_new(through_le
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     monkeypatch.setattr(lens_calib, "DEFAULT_CALIB_PATH", tmp_path / "lens.json")
-    monkeypatch.setattr("wreneye.charuco_board.DEFAULT_CALIB_PATH", tmp_path / "lens.json")
-    monkeypatch.setattr("wreneye.web_session.plane.PLANE_PATH", tmp_path / "plane.json")
+    monkeypatch.setattr("scorejury.charuco_board.DEFAULT_CALIB_PATH", tmp_path / "lens.json")
+    monkeypatch.setattr("scorejury.web_session.plane.PLANE_PATH", tmp_path / "plane.json")
     monkeypatch.setattr(lens_calib, "_STORE", None)
     with TestClient(web_api.app) as c:
         yield c

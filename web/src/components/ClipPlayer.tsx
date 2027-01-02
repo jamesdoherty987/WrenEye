@@ -80,7 +80,7 @@ export function ClipPlayer({ sources, count }: { sources: { src: string; label?:
   if (failed.length === sources.length) {
     return (
       <Empty title="This video won’t play">
-        Browsers can’t play the way it was saved. Install ffmpeg on this computer and WrenEye will convert it.
+        Browsers can’t play the way it was saved. Install ffmpeg on this computer and Scorejury will convert it.
       </Empty>
     );
   }

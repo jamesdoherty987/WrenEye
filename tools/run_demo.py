@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Run Wreneye on a bundled demo under samples/demo_*/.
+Run Scorejury on a bundled demo under samples/demo_*/.
 
   python tools/run_demo.py                 # first demo (demo_pitch_point)
   python tools/run_demo.py goal_2          # samples/demo_goal_2
@@ -21,12 +21,12 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from wreneye.demo_clip import get_demo, list_demos
-from wreneye.live import main as wreneye_main
+from scorejury.demo_clip import get_demo, list_demos
+from scorejury.live import main as scorejury_main
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Run a bundled Wreneye demo clip")
+    parser = argparse.ArgumentParser(description="Run a bundled Scorejury demo clip")
     parser.add_argument(
         "name",
         nargs="?",
@@ -63,7 +63,7 @@ def main() -> int:
     print(f"  L = {demo.left}")
     print(f"  R = {demo.right}")
     sys.argv = [
-        str(ROOT / "wreneye.py"),
+        str(ROOT / "scorejury.py"),
         "--video-left",
         str(demo.left),
         "--video-right",
@@ -71,7 +71,7 @@ def main() -> int:
     ]
     if args.gaa_goal or demo.gaa_goal:
         sys.argv.append("--gaa-goal")
-    return int(wreneye_main() or 0)
+    return int(scorejury_main() or 0)
 
 
 if __name__ == "__main__":

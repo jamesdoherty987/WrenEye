@@ -25,7 +25,7 @@ from pathlib import Path
 
 import cv2
 
-from wreneye.auto_exposure import SoftwareAutoExposure, read_frame, try_set
+from scorejury.auto_exposure import SoftwareAutoExposure, read_frame, try_set
 
 
 # --- settings ---
@@ -36,7 +36,7 @@ CAMERA_INDEX = 1
 FRAME_WIDTH = 1280
 FRAME_HEIGHT = 720
 VIDEO_CODEC = "mp4v"  # works on Windows; use "avc1" if playback looks wrong
-WINDOW_NAME = "Wreneye Record — R record | Q quit"
+WINDOW_NAME = "Scorejury Record — R record | Q quit"
 READ_RETRIES = 30  # USB cams on Mac often drop a few frames; don't quit immediately
 WARMUP_FRAMES = 10
 

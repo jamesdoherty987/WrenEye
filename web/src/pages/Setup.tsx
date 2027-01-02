@@ -302,7 +302,7 @@ function MeasureStep({
   return (
     <>
       <Heading title="Measure the goal">
-        WrenEye turns pictures into distances with these, so use a tape measure.
+        Scorejury turns pictures into distances with these, so use a tape measure.
       </Heading>
       <Segmented
         label="Goal"

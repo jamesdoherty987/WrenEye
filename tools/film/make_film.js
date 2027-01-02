@@ -6,14 +6,14 @@ const fs = require("fs"), path = require("path"), http = require("http"), { spaw
 
 const [, , dir, out, stills] = process.argv;
 const root = path.resolve(__dirname, "../..");
-const web = process.env.WRENEYE_WEB || path.join(root, "web");
+const web = process.env.SCOREJURY_WEB || path.join(root, "web");
 const extra = {
   "/": path.join(__dirname, "explainer.html"),
   "/font.woff2": path.join(web, "node_modules/@fontsource-variable/archivo/files/archivo-latin-standard-normal.woff2"),
 };
-// The mark, taken from the app so there is one drawing of it
-const mark = fs.readFileSync(path.join(root, "web/src/components/Logo.tsx"), "utf8").match(/viewBox="([^"]+)"[^]*? d="([^"]+)"/);
-const logo = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${mark[1]}" width="1304" height="461"><path fill="#f4f5f1" fill-rule="evenodd" d="${mark[2]}"/></svg>`;
+// The mark, taken from the app's icon so there is one drawing of it
+const logo = fs.readFileSync(path.join(root, "web/public/favicon.svg"), "utf8")
+  .replace(/<rect[^>]*>/, "").replace('viewBox="0 0 32 32"', 'viewBox="9.3 6.5 13.4 19" width="670" height="950"');
 const types = { ".html": "text/html", ".svg": "image/svg+xml", ".jpg": "image/jpeg", ".json": "application/json", ".woff2": "font/woff2" };
 
 (async () => {

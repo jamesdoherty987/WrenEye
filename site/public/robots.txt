@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://wreneye.com/sitemap.xml
+Sitemap: https://scorejury.com/sitemap.xml

@@ -1,10 +1,10 @@
 export const CONTACT_EMAIL = "jkdoherty123@gmail.com";
-export const CONTACT_HREF = `mailto:${CONTACT_EMAIL}?subject=${encodeURIComponent("WrenEye")}`;
+export const CONTACT_HREF = `mailto:${CONTACT_EMAIL}?subject=${encodeURIComponent("Scorejury")}`;
 
 export const FAQ: { q: string; a: string }[] = [
   {
     q: "How is it different from Hawk-Eye?",
-    a: "Hawk-Eye is permanent stadium equipment, so only a handful of major grounds have it. WrenEye does the same job, calling points and wides by camera, at a size and price a club can afford.",
+    a: "Hawk-Eye is permanent stadium equipment, so only a handful of major grounds have it. Scorejury does the same job, calling points and wides by camera, at a size and price a club can afford.",
   },
   {
     q: "Does it replace the umpires?",
@@ -12,7 +12,7 @@ export const FAQ: { q: string; a: string }[] = [
   },
   {
     q: "What does a club need?",
-    a: "Just WrenEye. The cameras fit onto the posts you already have, and nothing is dug, wired or built at the ground.",
+    a: "Just Scorejury. The cameras fit onto the posts you already have, and nothing is dug, wired or built at the ground.",
   },
   {
     q: "Where do the calls show up?",
@@ -20,7 +20,7 @@ export const FAQ: { q: string; a: string }[] = [
   },
   {
     q: "Does it need Wi-Fi or mobile signal?",
-    a: "No. WrenEye works entirely on its own, so it calls a score the same way at any ground.",
+    a: "No. Scorejury works entirely on its own, so it calls a score the same way at any ground.",
   },
   {
     q: "How fast is a call?",
@@ -28,7 +28,7 @@ export const FAQ: { q: string; a: string }[] = [
   },
   {
     q: "Are the clips on this page real?",
-    a: "No. They are computer-made shots that we use for testing. The yellow line and the call come from running WrenEye's tracking on them.",
+    a: "No. They are computer-made shots that we use for testing. The yellow line and the call come from running Scorejury's tracking on them.",
   },
   {
     q: "Which codes does it cover?",

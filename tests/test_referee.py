@@ -11,8 +11,8 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from wreneye import referee, web_api, web_session
-from wreneye.event_pipeline import EventCall, EventResult
+from scorejury import referee, web_api, web_session
+from scorejury.event_pipeline import EventCall, EventResult
 
 
 @pytest.fixture(autouse=True)
@@ -84,7 +84,7 @@ def test_new_code_cuts_off_a_waiting_watch(feed):
 
 
 def test_only_the_calls_are_on_the_network(feed):
-    assert "WrenEye" in ask(feed, "/").text
+    assert "Scorejury" in ask(feed, "/").text
     for path in ("/api/state", "/api/frame/left", "/docs", "/openapi.json", "/ws"):
         assert ask(feed, path).status_code == 404
 

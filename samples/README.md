@@ -1,6 +1,6 @@
 # Demo clips
 
-Bundled stereo pairs for offline Wreneye demos: four on a full-size GAA pitch (computer-generated) and three filmed indoors on the small test rig. Each folder is:
+Bundled stereo pairs for offline Scorejury demos: four on a full-size GAA pitch (computer-generated) and three filmed indoors on the small test rig. Each folder is:
 
 ```
 samples/demo_<name>/
@@ -78,7 +78,7 @@ python tools/render_calibration.py --shots --out lens   # six of the test shots,
 `tools/render_explainer.py --out film` renders the pictures for the "how it works" film, and
 `node tools/film/make_film.js film how-it-works.mp4` adds the words and drawings.
 `node tools/film/make_walkthrough.js set-up.mp4 http://127.0.0.1:8787` films the web app being set up, from
-opening the clip to the first call. Run that against a copy of WrenEye, as it marks the posts and changes
+opening the clip to the first call. Run that against a copy of Scorejury, as it marks the posts and changes
 the goal setting. Both need Playwright, ffmpeg and `npm install` in `web/`.
 
 ## Add another

@@ -299,7 +299,7 @@ function RunList({ runs, current, onPick }: { runs: TestRun[]; current: TestRun 
                 <span className="block truncate font-semibold">{runName(r)}</span>
                 <span className="block truncate text-[12px] text-paper/50">
                   {r.results.length < r.planned ? `${r.results.length} of ${r.planned} shots` : r.planned === 1 ? "1 shot" : `${r.planned} shots`}
-                  {r.bundled ? " · came with WrenEye" : ""}
+                  {r.bundled ? " · came with Scorejury" : ""}
                 </span>
               </span>
               <span className="nums shrink-0 font-semibold">

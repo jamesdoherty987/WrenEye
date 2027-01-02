@@ -240,7 +240,7 @@ function Trainer({
       onFinished();
       show(
         st.last?.ok
-          ? { kind: "success", title: "Ball finder trained", detail: "WrenEye uses it from the next call." }
+          ? { kind: "success", title: "Ball finder trained", detail: "Scorejury uses it from the next call." }
           : { kind: "error", title: "Training stopped early", detail: st.log_tail.at(-1) },
       );
     }
