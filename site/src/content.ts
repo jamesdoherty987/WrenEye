@@ -3,8 +3,8 @@ export const CONTACT_HREF = `mailto:${CONTACT_EMAIL}?subject=${encodeURIComponen
 
 export const FAQ: { q: string; a: string }[] = [
   {
-    q: "How is it different from Hawk-Eye?",
-    a: "Hawk-Eye is permanent stadium equipment, so only a handful of major grounds have it. Scorejury does the same job, calling points and wides by camera, at a size and price a club can afford.",
+    q: "How is it different from the systems in big stadiums?",
+    a: "Those are permanent equipment, so only a handful of major grounds have them. Scorejury does the same job, calling points and wides by camera, at a size and price a club can afford.",
   },
   {
     q: "Does it replace the umpires?",
