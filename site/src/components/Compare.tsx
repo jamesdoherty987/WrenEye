@@ -8,16 +8,16 @@ const ROWS = [
   ["Replay", "On the big screen", "At the sideline"],
 ];
 
-/** WrenEye vs Hawk-Eye: why it exists. */
+/** Scorejury beside the systems in stadiums: why it exists. */
 export function Compare() {
   return (
-    <section aria-label="WrenEye compared with Hawk-Eye" className="border-t border-white/12 py-24 sm:py-36">
+    <section aria-label="Scorejury compared with stadium systems" className="border-t border-white/12 py-24 sm:py-36">
       <div className="mx-auto grid max-w-7xl gap-12 px-5 sm:px-8 lg:grid-cols-[1fr_1.25fr] lg:gap-20">
         <div>
-          <Heading>A smaller, cheaper Hawk-Eye.</Heading>
+          <Heading>Camera score calls for club grounds.</Heading>
           <p className="mt-6 max-w-md text-[17px] leading-relaxed text-pretty text-white/65">
-            Hawk-Eye has called points at Croke Park since 2013. Club grounds still rely on an umpire's angle and a white
-            flag. WrenEye brings camera calls to club grounds, at a price clubs can pay.
+            The biggest stadiums have cameras to call points. Club grounds still rely on an umpire's angle and a white
+            flag. Scorejury changes that, at a price clubs can pay.
           </p>
         </div>
         <BlurFade>
@@ -27,8 +27,8 @@ export function Compare() {
                 <th className="w-[20%] py-4">
                   <span className="sr-only">Feature</span>
                 </th>
-                <th className="py-4 pr-4 text-white/55">Hawk-Eye</th>
-                <th className="bg-pitch/10 px-4 pt-4 pb-4 text-pitch sm:px-6">WrenEye</th>
+                <th className="py-4 pr-4 text-white/55">Stadium systems</th>
+                <th className="bg-pitch/10 px-4 pt-4 pb-4 text-pitch sm:px-6">Scorejury</th>
               </tr>
             </thead>
             <tbody>

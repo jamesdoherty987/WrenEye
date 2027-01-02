@@ -117,7 +117,7 @@ function Body({ state }: { state: SessionState | null }) {
           </p>
           <div className="mt-3 flex gap-2">
             {board ? (
-              <a className="btn btn-secondary" href={board} download="wreneye-board.png">
+              <a className="btn btn-secondary" href={board} download="scorejury-board.png">
                 <Download size={16} /> Download
               </a>
             ) : (
@@ -143,7 +143,7 @@ function Body({ state }: { state: SessionState | null }) {
           <div className="min-w-0 flex-1 basis-80">
             <h3 className="font-semibold">2. Hold it up to each camera</h3>
             <p className="mt-1 text-pretty text-paper/70">
-              Hold it still for a second, then move it: near, far, tilted, and into every corner. WrenEye takes a
+              Hold it still for a second, then move it: near, far, tilted, and into every corner. Scorejury takes a
               picture each time it is still somewhere new.
             </p>
           </div>

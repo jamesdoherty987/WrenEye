@@ -59,10 +59,10 @@ import cv2
 import numpy as np
 from ultralytics import YOLO
 
-from wreneye.auto_exposure import try_set
-from wreneye.ball_kalman import BallKalman
-from wreneye.sky_motion import MotionResult, SkyMotionDetector, box_overlaps_motion, draw_motion_overlay
-from wreneye import stereo_config as cfg
+from scorejury.auto_exposure import try_set
+from scorejury.ball_kalman import BallKalman
+from scorejury.sky_motion import MotionResult, SkyMotionDetector, box_overlaps_motion, draw_motion_overlay
+from scorejury import stereo_config as cfg
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -94,7 +94,7 @@ MAX_BUFFER_S = 20.0          # hard cap on in-memory recording
 INTERP_MAX_GAP = 8           # max frame gap to fill by linear interpolation
 
 # ── Display ───────────────────────────────────────────────────────────────────
-WINDOW = "Wreneye Stereo Recorder — Q quit"
+WINDOW = "Scorejury Stereo Recorder — Q quit"
 TRAIL_L = (0, 255, 255)      # left camera trail: cyan
 TRAIL_R = (255, 80, 200)     # right camera trail: magenta
 IDLE_COL = (0, 200, 50)      # green border

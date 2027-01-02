@@ -58,14 +58,14 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from wreneye.auto_exposure import try_set
-from wreneye import stereo_config as cfg
+from scorejury.auto_exposure import try_set
+from scorejury import stereo_config as cfg
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 OUT_DIR = PROJECT_ROOT / "exports" / "stereo" / "pairs"
 VIDEO_CODEC = "mp4v"
-WINDOW = "Wreneye Dual Record — R record | Q quit"
+WINDOW = "Scorejury Dual Record — R record | Q quit"
 PLACEHOLDER_FPS = 30.0  # rewritten to measured fps on stop
 
 

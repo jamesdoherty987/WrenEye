@@ -7,7 +7,7 @@ import { BlurFade } from "./ui/blur-fade";
 
 const FACTS = [
   ["Fits the posts you have", "Two compact cameras mount behind the goal. Nothing to dig, wire or build, and they come off again after the match."],
-  ["Follows the ball over the line", "Both cameras track the ball, and WrenEye works out where it crossed."],
+  ["Follows the ball over the line", "Both cameras track the ball, and Scorejury works out where it crossed."],
   ["Calls it in about ten seconds", "The call is on the officials' screen at the sideline, with the replay and views of the flight drawn to scale."],
   ["Needs no signal", "No Wi-Fi and no mobile coverage. It works the same at any ground."],
 ];

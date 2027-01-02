@@ -889,7 +889,7 @@ def marks():
 
 
 def write_test(folder, name, shot, flight, times, project):
-    """shot.json: what the clip shows and the true flight, for wreneye/pitch_tests.py."""
+    """shot.json: what the clip shows and the true flight, for scorejury/pitch_tests.py."""
     look = LOOKS[shot.look]
     pace = float(np.hypot(shot.speed, (shot.x - shot.from_x) * shot.speed / shot.from_y))
     if shot.drag:  # slower by the time it gets there

@@ -26,8 +26,8 @@ import type { CallState, DemoItem, OrthoScene, SessionState, TabId, Vec3 } from 
 
 const Scene3D = lazy(() => import("../components/Scene3D"));
 
-const HIDE_DRAWING = "wreneye_hide_drawing";
-const DRAWN = "wreneye_drawn_as";
+const HIDE_DRAWING = "scorejury_hide_drawing";
+const DRAWN = "scorejury_drawn_as";
 const DRAWN_AS = [
   { id: "close", title: "Close-up", hint: "The ball at the post, to scale" },
   { id: "3d", title: "3D", hint: "Turn it around with the mouse" },
@@ -395,7 +395,7 @@ function Replay({ state, go }: { state: SessionState; go: (tab: TabId) => void }
               </div>
             ) : null}
             {!measured ? (
-              <Readiness state={state} go={go} title="To measure shots, WrenEye needs" />
+              <Readiness state={state} go={go} title="To measure shots, Scorejury needs" />
             ) : scene && drawing ? (
               <div className="min-h-0 flex-1">
                 {drawnAs === "close" ? (
@@ -507,7 +507,7 @@ function Verdict({ call, scene }: { call: CallState; scene: OrthoScene | null })
       </div>
       {call.example ? (
         <Notice tone="warn" className="mt-4">
-          This is the demo’s known answer. WrenEye couldn’t follow the ball itself in this clip, so nothing
+          This is the demo’s known answer. Scorejury couldn’t follow the ball itself in this clip, so nothing
           was measured.
         </Notice>
       ) : null}

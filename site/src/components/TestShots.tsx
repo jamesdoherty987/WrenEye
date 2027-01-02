@@ -16,7 +16,7 @@ export function TestShots() {
           <Heading>Simulated in all weathers.</Heading>
           <div className="flex items-end gap-5">
             <p className="max-w-md text-[17px] leading-relaxed text-pretty text-white/65">
-              We build shots on a computer-made pitch and run WrenEye's tracking on them. These are simulations, not match
+              We build shots on a computer-made pitch and run Scorejury's tracking on them. These are simulations, not match
               footage.
             </p>
             {still ? null : <PauseButton paused={paused} onToggle={() => setPaused((p) => !p)} className="shrink-0 bg-ink-3" />}
@@ -33,7 +33,7 @@ export function TestShots() {
         </ul>
         <p className="mt-10 flex flex-wrap gap-x-7 gap-y-2 text-[14px] text-white/60">
           <span className="flex items-center gap-2.5">
-            <span className="h-1 w-6 bg-[#f2c14e]" aria-hidden /> Tracked by WrenEye
+            <span className="h-1 w-6 bg-[#f2c14e]" aria-hidden /> Tracked by Scorejury
           </span>
           <span className="flex items-center gap-2.5">
             <span className="h-0.5 w-6 bg-paper" aria-hidden /> The ball's path

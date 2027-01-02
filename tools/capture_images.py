@@ -30,7 +30,7 @@ OUTPUT_DIR = PROJECT_ROOT / "dataset" / CLASS_NAME / "raw"
 CAMERA_INDEX = 0
 FRAME_WIDTH = None
 FRAME_HEIGHT = None
-WINDOW_NAME = "Wreneye Capture — SPACE save | Q quit"
+WINDOW_NAME = "Scorejury Capture — SPACE save | Q quit"
 
 
 def ensure_output_dir(path: Path) -> None:

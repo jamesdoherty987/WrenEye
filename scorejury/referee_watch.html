@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0a0b0a">
+<title>Scorejury calls</title>
+<!-- One file with nothing to download, so it opens on a small watch browser with no internet -->
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  html, body { height: 100%; }
+  body {
+    background: #0a0b0a; color: #edf0ea;
+    font-family: system-ui, -apple-system, Roboto, sans-serif;
+    display: flex; align-items: center; justify-content: center; text-align: center;
+    /* Keeps the words off the curved edge of a round watch */
+    padding: 12vmin; overflow: hidden; user-select: none; -webkit-user-select: none;
+    touch-action: manipulation;
+  }
+  main { width: 100%; }
+  #title { font-weight: 800; line-height: 1; letter-spacing: -.02em; font-size: 11vmin; overflow-wrap: break-word; }
+  #sub { margin-top: 4vmin; font-size: max(13px, 6vmin); line-height: 1.25; opacity: .75; font-variant-numeric: tabular-nums; }
+  form { display: none; }
+  input, button {
+    font: inherit; font-weight: 700; border: 0; border-radius: 0; width: 100%;
+    margin-top: 5vmin; padding: 3vmin; font-size: max(16px, 9vmin); text-align: center;
+  }
+  input { background: #1f231f; color: inherit; letter-spacing: .1em; }
+  button { background: #5fd68a; color: #0a0b0a; }
+
+  body.call { color: #0a0b0a; }
+  body.call #title { font-size: 19vmin; text-transform: uppercase; }
+  body.call #sub { opacity: 1; font-weight: 600; }
+  body.goal { background: #5fd68a; }
+  body.wide { background: #e8a645; }
+  body.post { background: #7eb6d4; }
+  body.other { background: #edf0ea; }
+  body.lost { background: #f0736a; color: #0a0b0a; }
+  body.lost #sub { opacity: 1; }
+  body.code form { display: block; }
+  body.code #title { font-size: 9vmin; }
+</style>
+</head>
+<body>
+<main>
+  <div id="title" role="status" aria-live="assertive">Scorejury</div>
+  <div id="sub">Tap to start</div>
+  <form id="form">
+    <input id="code" inputmode="numeric" autocomplete="off" maxlength="6" aria-label="Six-digit code" placeholder="Code">
+    <button>Connect</button>
+  </form>
+</main>
+<script>
+  var SHOW_MS = 20000;  // how long a call fills the screen
+  var FRESH_S = 30;     // an older call, seen late, doesn't buzz
+  var WAIT_S = 5;
+  var BUZZ = { goal: [700], wide: [200, 150, 200], post: [120, 90, 120, 90, 120], test: [300] };
+  var STATUS = {
+    watching: ["Watching", "Calls show here"],
+    checking: ["Checking", "A shot is being checked"],
+    paused: ["Not watching", "Shots aren’t being called"],
+    problem: ["Camera problem", "Shots may be missed"]
+  };
+
+  var params = new URLSearchParams(location.search);
+  var code = params.get("code") || "";
+  var device = Math.random().toString(36).slice(2, 10);
+  var started = false, needCode = !code, polling = false, lost = false;
+  var rev = 0, status = "", last = null, seenId = null, showUntil = 0;
+  var title = document.getElementById("title"), sub = document.getElementById("sub");
+
+  function ago(ms) {
+    var s = Math.max(0, Math.round(ms / 1000));
+    return s < 60 ? s + " s ago" : Math.floor(s / 60) + " min ago";
+  }
+  function put(cls, big, small) {
+    if (document.body.className !== cls) document.body.className = cls;
+    if (title.textContent !== big) title.textContent = big;
+    if (sub.textContent !== small) sub.textContent = small;
+  }
+  function draw() {
+    if (needCode) return put("code", "Enter the code", sub.dataset.problem || "It’s in Scorejury, under Settings");
+    if (!started) return put("", "Scorejury", "Tap to start");
+    var now = Date.now();
+    if (last && now < showUntil) {
+      var kind = ["goal", "wide", "post"].indexOf(last.call) >= 0 ? last.call : "other";
+      var small = [last.practice && last.call !== "test" ? "Demo" : "", last.confidence ? last.confidence + "% sure" : "", lost ? "No connection" : ""];
+      return put("call " + kind, last.title, small.filter(Boolean).join(" · "));
+    }
+    if (lost) return put("lost", "No connection", "Trying again");
+    var words = STATUS[status] || ["Connecting", ""];
+    put("", words[0], last ? "Last: " + last.title + ", " + ago(now - last.when) : words[1]);
+  }
+
+  function take(data) {
+    lost = false;
+    rev = data.rev;
+    status = data.status;
+    var newest = data.calls[0];
+    if (!newest) { last = null; return; }
+    if (newest.id !== seenId) {
+      seenId = newest.id;
+      last = newest;
+      last.when = Date.now() - newest.age_s * 1000;
+      if (newest.age_s < FRESH_S) {
+        showUntil = Date.now() + SHOW_MS;
+        if (navigator.vibrate) navigator.vibrate(BUZZ[newest.call] || [100, 80, 100]);
+      }
+    }
+  }
+
+  function poll() {
+    if (polling || needCode || !started) return;
+    polling = true;
+    var stop = new AbortController();
+    var timer = setTimeout(function () { stop.abort(); }, (WAIT_S + 3) * 1000);
+    var again = 0;
+    fetch("/calls?code=" + encodeURIComponent(code) + "&after=" + rev + "&wait=" + WAIT_S + "&device=" + device, { signal: stop.signal })
+      .then(function (res) {
+        return res.json().then(function (data) {
+          if (res.ok) return take(data);
+          if (res.status !== 403 && res.status !== 429) throw new Error("server");
+          needCode = true;
+          last = null;
+          sub.dataset.problem = data.error;
+        });
+      })
+      .catch(function () { lost = true; again = 1000; })
+      .then(function () {
+        clearTimeout(timer);
+        polling = false;
+        draw();
+        setTimeout(poll, again);
+      });
+  }
+
+  // Browsers only let a page buzz after it has been touched
+  document.body.addEventListener("click", function () {
+    if (needCode) return;
+    if (!started) {
+      started = true;
+      if (navigator.vibrate) navigator.vibrate(60);
+      stayOn();
+      poll();
+    } else if (last) {  // brings the last call back, or puts it away
+      showUntil = Date.now() < showUntil ? 0 : Date.now() + SHOW_MS;
+    }
+    draw();
+  });
+  document.getElementById("form").addEventListener("submit", function (e) {
+    e.preventDefault();
+    e.stopPropagation();
+    code = document.getElementById("code").value.replace(/\D/g, "");
+    if (code.length !== 6) { sub.dataset.problem = "The code has six digits"; return draw(); }
+    history.replaceState(null, "", "/?code=" + code);  // so a refresh or a bookmark works
+    needCode = false;
+    started = true;
+    rev = 0;
+    stayOn();
+    draw();
+    poll();
+  });
+
+  // Browsers only offer this to https pages, so on a pitch the screen's own timeout decides
+  function stayOn() {
+    if (navigator.wakeLock) navigator.wakeLock.request("screen").catch(function () {});
+  }
+  document.addEventListener("visibilitychange", function () {
+    if (!document.hidden && started) { stayOn(); poll(); }
+  });
+  setInterval(draw, 1000);
+  draw();
+</script>
+</body>
+</html>

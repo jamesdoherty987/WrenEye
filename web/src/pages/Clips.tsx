@@ -12,7 +12,7 @@ type Kind = "saved" | "event";
 
 const labelOf = (item: EventItem) => (item.folder === "unlabeled" ? "" : normalizeCall(item.folder));
 
-/** Whether WrenEye agreed with the label; null while there is nothing to compare. */
+/** Whether Scorejury agreed with the label; null while there is nothing to compare. */
 function wasRight(item: EventItem): boolean | null {
   return item.call_correct ?? item.label?.call_correct ?? null;
 }
@@ -122,7 +122,7 @@ export function ClipsPage({ go }: { go: (tab: TabId) => void }) {
   if (clips && !clips.saved.length && !clips.event.length) {
     return (
       <Empty title="No clips yet">
-        <p>Every shot WrenEye calls shows up here. Save a replay from Watch to keep its video.</p>
+        <p>Every shot Scorejury calls shows up here. Save a replay from Watch to keep its video.</p>
         <Button look="primary" className="mt-5" onClick={() => go("watch")}>
           Go to Watch
         </Button>
@@ -139,7 +139,7 @@ export function ClipsPage({ go }: { go: (tab: TabId) => void }) {
             label="Which clips"
             options={[
               { id: "saved", title: `Saved ${clips?.saved.length ?? ""}`, hint: "Replays you chose to keep" },
-              { id: "event", title: `All calls ${clips?.event.length ?? ""}`, hint: "Every call WrenEye made" },
+              { id: "event", title: `All calls ${clips?.event.length ?? ""}`, hint: "Every call Scorejury made" },
             ]}
             value={kind}
             onChange={(k) => {
@@ -198,7 +198,7 @@ export function ClipsPage({ go }: { go: (tab: TabId) => void }) {
             <button
               type="button"
               className="flex items-center gap-1.5 font-semibold hover:text-paper"
-              title="Add the labelled clips to the set that tools/validate_shots.py checks WrenEye against"
+              title="Add the labelled clips to the set that tools/validate_shots.py checks Scorejury against"
               onClick={() =>
                 void run(async () => {
                   const { data } = await syncManifest();
@@ -224,7 +224,7 @@ export function ClipsPage({ go }: { go: (tab: TabId) => void }) {
           <aside className="flex w-full shrink-0 flex-col gap-6 overflow-y-auto border-ink-600 p-5 max-lg:border-t lg:w-[300px] lg:border-l">
             <header>
               <div className="nums text-[13px] text-paper/60">{when(takenAt(current))}</div>
-              <div className="eyebrow mt-4">WrenEye said</div>
+              <div className="eyebrow mt-4">Scorejury said</div>
               <div className={cx("display mt-1.5 text-2xl", callInfo(current.call).text)}>{callInfo(current.call).title}</div>
               <RightOrWrong item={current} />
             </header>
@@ -293,7 +293,7 @@ export function ClipsPage({ go }: { go: (tab: TabId) => void }) {
             ) : kind === "saved" ? (
               "Press Save clip on a replay to keep it here."
             ) : (
-              "Calls WrenEye makes on real shots show up here."
+              "Calls Scorejury makes on real shots show up here."
             )}
           </Empty>
         </div>

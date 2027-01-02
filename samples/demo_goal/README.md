@@ -9,7 +9,7 @@ Bundled stereo pair intended to resolve to **GOAL** with the trained football mo
 
 ## Camera placement (required)
 
-Wreneye triangulation assumes:
+Scorejury triangulation assumes:
 
 - cameras **behind** the goal (lens at `Z = −behind`)
 - looking **into the field** (`+Z`)

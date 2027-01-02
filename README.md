@@ -1,4 +1,4 @@
-# Wreneye
+# Scorejury
 
 Final year project — stereo goal-line system for a football (sliotar later).
 Arducam UC-844 USB cameras + YOLOv8, OpenCV. Runs on one laptop (Mac / Windows)
@@ -9,8 +9,8 @@ with both cameras plugged in by USB.
 Use **Python 3.11** (3.14 cannot install the pinned torch build).
 
 ```bash
-git clone https://github.com/jamesdoherty987/Wreneye.git
-cd Wreneye
+git clone https://github.com/jamesdoherty987/WrenEye.git scorejury
+cd scorejury
 python3.11 -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
@@ -33,7 +33,7 @@ React operator console: **Watch** (cameras, demos, calls and replays), **Setup**
 ```bash
 # backend (API + WebSocket on :8787)
 pip install -r requirements.txt
-python -m wreneye.web
+python -m scorejury.web
 
 # frontend (dev — proxies to the API)
 cd web
@@ -42,7 +42,7 @@ npm run dev
 # open http://127.0.0.1:5173
 ```
 
-Production: `python -m wreneye.web` also serves the built page, and rebuilds it first when the code in `web/` is newer (needs npm).
+Production: `python -m scorejury.web` also serves the built page, and rebuilds it first when the code in `web/` is newer (needs npm).
 
 **Day-to-day testing:** Watch → **Demo clips** → pick a shot → **Make the call** → **Save clip** or **Close**.
 Without a ball model in `models/`, the four pitch demos find the ball by its movement and make a real call. The indoor demos show their known answer and say so.
@@ -54,8 +54,8 @@ The **Tests** page holds 90 computer-made shots on a full-size goal: flat out pa
 Press **Run all** to track and call them again, for instance after changing a setting or training a new model. Earlier runs stay in the list (`exports/stereo/pitch_runs/`), and a shot that a newer run fixed or broke is marked. Open a shot to see the tracking, the goal line and the crossing over the video, in 3D, and close up at the post. The same from a terminal:
 
 ```bash
-python -m wreneye.pitch_tests                # every shot
-python -m wreneye.pitch_tests fast birds     # shots with these words in their id
+python -m scorejury.pitch_tests                # every shot
+python -m scorejury.pitch_tests fast birds     # shots with these words in their id
 ```
 
 To see how the call does on shots nobody tuned it for, `python tools/flight_check.py` makes thousands of random flights, with drag, spin, bounces off the posts and gaps in the tracking, and scores them in about half a minute. It skips the pictures, so it tests the measuring and the call, not finding the ball. `--seed` gives other flights, `--marks 2` marks the posts 2 pixels off, as a tap by hand might.
@@ -91,12 +91,12 @@ Send the last `rev` back as `after`: the answer comes when something changes, or
 ### Using the cameras
 
 1. Plug both cameras into the laptop, each into its **own USB port**. Two on one hub can stall, as they share its speed.
-2. `python -m wreneye.web`, then open http://127.0.0.1:8787. The first time on a Mac, click **Allow** when it asks to use the camera.
+2. `python -m scorejury.web`, then open http://127.0.0.1:8787. The first time on a Mac, click **Allow** when it asks to use the camera.
 3. **Setup** walks through it: turn on the cameras, check left and right (**Swap left and right** if they're the wrong way round), turn the pictures, measure, mark the posts.
 4. **Watch → My cameras → Start watching.** Movement starts a recording; when it's over the clip is checked and a replay opens if there was a shot (checking took about 7–11 s on an M2 Mac at 50 fps).
 5. Close the replay and it carries on. It keeps watching while a clip is checked or replayed, and holds up to two more.
 
-**Frame rate:** the number at the top right is what the cameras are really delivering. The web app asks for up to 60 (`record_fps` in `wreneye.toml`, 10–120). If it stays well below that, give each camera its own USB port and add light: in the dark a camera slows down to expose for longer. Plug the laptop into its charger, as many slow down on battery.
+**Frame rate:** the number at the top right is what the cameras are really delivering. The web app asks for up to 60 (`record_fps` in `scorejury.toml`, 10–120). If it stays well below that, give each camera its own USB port and add light: in the dark a camera slows down to expose for longer. Plug the laptop into its charger, as many slow down on battery.
 
 On a full-size goal the marks then move onto the edges of the posts by themselves, because a tap that is 2 pixels off puts the ball about 15 cm off at the line. Tap the two marks on a post as far apart as you can, and for the near post tap its inner edge. The cameras are taken to be behind the posts.
 
@@ -107,27 +107,27 @@ Mark the posts again whenever a camera moves, is swapped or is rotated (the app 
 The laptop's own camera and phones are skipped when picking; on a Mac each camera is remembered by the USB port it's in.
 
 **Replay drawing:** every Call replay (Qt and web) shows a to-scale plan, elevation and end view beside the video. Key **V** hides it. Faint red shows the cameras: position, line of sight (dotted) and field of view (shaded).
-Ball radius is half `ball_diameter_m` (11 cm); post radius 1.5 cm, or 7.5 cm with `--gaa-goal` (also accepted by `python -m wreneye.web`).
+Ball radius is half `ball_diameter_m` (11 cm); post radius 1.5 cm, or 7.5 cm with `--gaa-goal` (also accepted by `python -m scorejury.web`).
 
 **Close-up, 3D or Measured:** the close-up shows the ball and the nearer post at their real size, with the gap between them. A pale band around the ball is how far off the measurement may be. **Auto** speed slows right down as the ball reaches the line. The plan view has the field at the top.
 
 **Point, post or wide:** a point needs the whole ball inside the posts. Wide needs the whole ball past the *outer* face of the post. Anything between is off the post.
 A ball that hits a post and comes back out is off the post too.
 
-**How the call is made** (`wreneye/flight_fit.py`): one flight, with gravity, drag, a little swerve and at most one bounce, is fitted to everything both cameras saw. The app then tries 400 flights within the doubt that's left. "Sure" is the share of them that agree with the call. When only one camera followed the ball, a call is made only if at least 97 in 100 agree. Otherwise it says **No call**, which isn't the same as "Still in play". The doubt counts the marks on the posts too, since they say where the cameras point: a mark that moved itself onto the post is taken to be good to half a pixel, a tap to a pixel and a half.
+**How the call is made** (`scorejury/flight_fit.py`): one flight, with gravity, drag, a little swerve and at most one bounce, is fitted to everything both cameras saw. The app then tries 400 flights within the doubt that's left. "Sure" is the share of them that agree with the call. When only one camera followed the ball, a call is made only if at least 97 in 100 agree. Otherwise it says **No call**, which isn't the same as "Still in play". The doubt counts the marks on the posts too, since they say where the cameras point: a mark that moved itself onto the post is taken to be good to half a pixel, a tap to a pixel and a half.
 
-The Qt shell (`python wreneye.py`) remains available as a fallback.
+The Qt shell (`python scorejury.py`) remains available as a fallback.
 
 ## Qt app / CLI
 
 ### 1) Live cameras
 
 ```bash
-python wreneye.py              # start screen → auto-finds two cameras
-python wreneye.py --gaa-goal   # 6.5 m GAA posts, behind 5 cm
-python wreneye.py --list
-python wreneye.py --left 2 --right 1
-python wreneye.py --fast
+python scorejury.py              # start screen → auto-finds two cameras
+python scorejury.py --gaa-goal   # 6.5 m GAA posts, behind 5 cm
+python scorejury.py --list
+python scorejury.py --left 2 --right 1
+python scorejury.py --fast
 ```
 
 **IR / light (NOIR cams):** if a fast ball looks like a black smear, add a cheap IR flood (or more light) aimed at the goal mouth. Daylight usually needs none.
@@ -141,14 +141,14 @@ python tools/run_demo.py goal_2     # second GOAL
 python tools/run_demo.py post       # OFF THE POST
 python tools/run_demo.py goal --gaa-goal   # treat the rig as a 6.5 m GAA goal
 # or any pair:
-python wreneye.py --video-left exports/stereo/pairs/pair_…_left.mp4 --video-right exports/stereo/pairs/pair_…_right.mp4
+python scorejury.py --video-left exports/stereo/pairs/pair_…_left.mp4 --video-right exports/stereo/pairs/pair_…_right.mp4
 ```
 
 From the Start screen: **Demo clip** (picker). **Home** / Esc returns to Start (Q still quits). See `samples/README.md`.
 
-### Config (`wreneye.toml`)
+### Config (`scorejury.toml`)
 
-Edit **`wreneye.toml`** for rig geometry (`gaa_goal`, baseline, behind), FOV, YOLO, motion, etc. Alignment snaps save to `exports/stereo/plane.json`. CLI overrides toml.
+Edit **`scorejury.toml`** for rig geometry (`gaa_goal`, baseline, behind), FOV, YOLO, motion, etc. Alignment snaps save to `exports/stereo/plane.json`. CLI overrides toml.
 
 Camera pick order: CLI → last saved pair → first two USB cameras.
 
@@ -191,7 +191,7 @@ Calls auto-save under `exports/stereo/events/`. Keep a replay with **K** → `ex
 
 | Folder | Purpose |
 |--------|---------|
-| `wreneye/` | Product code — live app, event pipeline, stereo, web API |
+| `scorejury/` | Product code — live app, event pipeline, stereo, web API |
 | `web/` | React UI (Vite + TypeScript + Tailwind) |
 | `tests/` | Automated tests |
 | `tools/` | Technique tests & offline utilities |

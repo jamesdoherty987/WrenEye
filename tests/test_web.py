@@ -8,8 +8,8 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from wreneye import clip_catalog, labels_store, train_annot, web_api, web_session
-from wreneye import stereo_plane_calib as plane
+from scorejury import clip_catalog, labels_store, train_annot, web_api, web_session
+from scorejury import stereo_plane_calib as plane
 
 SAVED_ID = "hall__near_post_20261231_120000_goal"
 

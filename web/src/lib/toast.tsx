@@ -38,7 +38,7 @@ export function errorToast(e: unknown): Omit<Toast, "id"> {
   }
   return {
     kind: "error",
-    title: "Can’t reach WrenEye",
+    title: "Can’t reach Scorejury",
     detail: "Check that the app is still running on this computer.",
   };
 }

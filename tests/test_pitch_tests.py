@@ -6,9 +6,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 from tools import flight_check
-from wreneye import pitch_tests, web_api
-from wreneye.flight_fit import Goal, judge, one_ball, visible
-from wreneye.motion_finder import MotionFinder
+from scorejury import pitch_tests, web_api
+from scorejury.flight_fit import Goal, judge, one_ball, visible
+from scorejury.motion_finder import MotionFinder
 
 SHOT = "fast_middle"
 

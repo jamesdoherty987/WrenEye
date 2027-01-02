@@ -4,7 +4,7 @@ Render the lens calibration clips: a printed board held up to each goal camera.
 
 Same made pitch as render_pitch_demo.py, but filmed through a lens that bends the
 picture and isn't quite centred, like a real one. The true numbers go in
-truth.json, so what WrenEye measures can be checked against them.
+truth.json, so what Scorejury measures can be checked against them.
 
   python tools/render_calibration.py                    # samples/calibration/
   python tools/render_calibration.py --still 4 --out /tmp/x   # one pose of the board
@@ -31,7 +31,7 @@ sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve
 import render_pitch_demo as pitch  # noqa: E402
 from pitch_shots import LOOKS, TESTS, Shot, clip_times, fly  # noqa: E402
 from render_pitch_demo import FX, H, ROOT, W, Nodes, Studio, material, tube  # noqa: E402
-from wreneye.charuco_board import BoardConfig, generate_board_image  # noqa: E402
+from scorejury.charuco_board import BoardConfig, generate_board_image  # noqa: E402
 
 OUT = ROOT / "samples" / "calibration"
 BOARD_FPS = 30

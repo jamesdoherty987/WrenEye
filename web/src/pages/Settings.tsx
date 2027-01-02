@@ -38,7 +38,7 @@ const SECTIONS: { title: string; fields: Field[] }[] = [
       { key: "yolo_conf", type: "number", scale: 100, unit: "%", min: 1, max: 95, label: "How sure to be", help: "Lower finds faint, fast balls but makes more mistakes." },
       { key: "imgsz", type: "number", unit: "px", min: 160, max: 1280, label: "Detail when making a call", help: "Bigger is more accurate and slower." },
       { key: "live_imgsz", type: "number", unit: "px", min: 160, max: 1280, label: "Detail while watching", help: "Lower this if the picture stutters on this computer." },
-      { key: "show_plane", type: "bool", label: "Draw the posts on the picture", help: "Shows where WrenEye thinks the posts and goal line are." },
+      { key: "show_plane", type: "bool", label: "Draw the posts on the picture", help: "Shows where Scorejury thinks the posts and goal line are." },
     ],
   },
 ];

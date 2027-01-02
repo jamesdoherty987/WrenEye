@@ -129,10 +129,10 @@ export function AlignGuide({
               {found === null
                 ? ""
                 : found === 4
-                ? "WrenEye has moved them onto the edges of the posts. "
+                ? "Scorejury has moved them onto the edges of the posts. "
                 : found
-                  ? `WrenEye moved ${found} of the 4 posts’ marks onto the edges. It couldn’t make out the rest, so those stay where you tapped. `
-                  : "WrenEye couldn’t make out the edges of the posts, so the marks stay where you tapped. "}
+                  ? `Scorejury moved ${found} of the 4 posts’ marks onto the edges. It couldn’t make out the rest, so those stay where you tapped. `
+                  : "Scorejury couldn’t make out the edges of the posts, so the marks stay where you tapped. "}
               The green and blue lines should sit on the posts in both pictures. If they do, save.
             </p>
           </div>

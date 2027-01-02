@@ -26,7 +26,7 @@ const TABS: { id: TabId; label: string }[] = [
   { id: "settings", label: "Settings" },
 ];
 
-const SETUP_DONE = "wreneye_setup_done";
+const SETUP_DONE = "scorejury_setup_done";
 const LOG_KEPT = 200;
 
 // "#tests/some_shot" is a place inside Tests
@@ -43,7 +43,7 @@ function useTab() {
     return () => window.removeEventListener("hashchange", read);
   }, []);
   useEffect(() => {
-    document.title = `${TABS.find((t) => t.id === tab)?.label} · WrenEye`;
+    document.title = `${TABS.find((t) => t.id === tab)?.label} · Scorejury`;
   }, [tab]);
   const go = useCallback((next: TabId) => {
     location.hash = next;
@@ -90,9 +90,9 @@ export default function App() {
   return (
     <div className="flex h-full flex-col">
       <header className="z-30 flex shrink-0 flex-wrap items-center border-b border-ink-600 bg-ink-900 pl-5 pr-3">
-        <a href="#watch" aria-label="WrenEye" className="mr-8 flex h-14 items-center gap-2.5">
+        <a href="#watch" aria-label="Scorejury" className="mr-8 flex h-14 items-center gap-2.5">
           <LogoMark />
-          <span className="display text-[15px] tracking-[-0.01em]">WrenEye</span>
+          <span className="display text-[15px] tracking-[-0.01em]">Scorejury</span>
         </a>
         <nav aria-label="Pages" className="flex max-md:order-last max-md:-ml-3 max-md:w-full max-md:overflow-x-auto">
           {TABS.map((t) => (
@@ -123,7 +123,7 @@ export default function App() {
 
       {status === "closed" || (status === "connecting" && state) ? (
         <div role="alert" className="shrink-0 bg-wide px-5 py-2 text-center font-semibold text-ink-900">
-          Lost the connection to WrenEye. Check that it’s still running on this computer. Trying again…
+          Lost the connection to Scorejury. Check that it’s still running on this computer. Trying again…
         </div>
       ) : null}
 

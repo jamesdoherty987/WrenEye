@@ -1,6 +1,6 @@
 {
-  "name": "WrenEye",
-  "short_name": "WrenEye",
+  "name": "Scorejury",
+  "short_name": "Scorejury",
   "description": "Score detection for Gaelic games.",
   "start_url": "/",
   "display": "standalone",

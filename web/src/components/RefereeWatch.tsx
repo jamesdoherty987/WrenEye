@@ -82,7 +82,7 @@ export function RefereeWatch({ devices }: { devices: number }) {
                 <Button off={busy || (!devices && "Connect a watch or phone first")} onClick={() => void change(testReferee, "Test sent")}>
                   Send a test
                 </Button>
-                <Button look="ghost" onClick={() => window.open(info.local_link, "wreneye_referee", "width=400,height=440")}>
+                <Button look="ghost" onClick={() => window.open(info.local_link, "scorejury_referee", "width=400,height=440")}>
                   Try it here
                 </Button>
                 <Button

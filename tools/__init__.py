@@ -1,1 +1,1 @@
-"""Technique tests and offline utilities. Prefer `python wreneye.py` for the live product."""
+"""Technique tests and offline utilities. Prefer `python scorejury.py` for the live product."""

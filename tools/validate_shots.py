@@ -21,13 +21,13 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from wreneye import event_pipeline as ev  # noqa: E402
-from wreneye import stereo_config as cfg  # noqa: E402
-from wreneye import stereo_plane_calib as plane  # noqa: E402
-from wreneye.cam_orient import orient_from_clip_meta, orient_side  # noqa: E402
-from wreneye.settings import apply_settings, get_settings  # noqa: E402
-from wreneye.cam_angles import stereo_projs  # noqa: E402
-from wreneye.ui import format_crossing_summary  # noqa: E402
+from scorejury import event_pipeline as ev  # noqa: E402
+from scorejury import stereo_config as cfg  # noqa: E402
+from scorejury import stereo_plane_calib as plane  # noqa: E402
+from scorejury.cam_orient import orient_from_clip_meta, orient_side  # noqa: E402
+from scorejury.settings import apply_settings, get_settings  # noqa: E402
+from scorejury.cam_angles import stereo_projs  # noqa: E402
+from scorejury.ui import format_crossing_summary  # noqa: E402
 
 
 def _load_pair(
@@ -64,7 +64,7 @@ def _resolve(path: str, base: Path) -> Path:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Validate Wreneye Call on known shots")
+    ap = argparse.ArgumentParser(description="Validate Scorejury Call on known shots")
     ap.add_argument(
         "--manifest",
         type=Path,
